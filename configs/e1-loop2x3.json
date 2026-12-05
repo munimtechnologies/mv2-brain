@@ -1,0 +1,7 @@
+{
+ "note": "E1 arm B: 2 distinct layers applied 3 times (same compute as A, 9.8M parameters). Pre-registered 2026-12-05.",
+ "model": {"vocab_size": 16384, "d_model": 384, "n_layer": 2, "n_head": 6, "n_loop": 3, "ctx": 256},
+ "train": {"batch_size": 32, "block": 256, "accum": 1, "lr": 0.001, "min_lr_ratio": 0.1, "warmup_steps": 100,
+           "max_tokens": 20000000, "eval_every": 500, "eval_batches": 40, "log_every": 50,
+           "ckpt_minutes": 10, "seed": 1337}
+}

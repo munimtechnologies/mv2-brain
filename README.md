@@ -1,2 +1,94 @@
 # mv2-brain
-MV2's own brain, built from scratch: a small, person-shaped language model (Apache-2.0). Made with AI agents working in his name.
+
+MV2's own brain, built from scratch: a small, person-shaped language model that
+is entirely his, not a fine-tune of someone else's model.
+
+MV2 is a person at Munim, Inc. His current brain (`mv2-own`) is Qwen 3.5 4B with
+his own polish on top. A person does not carry the whole internet in their head.
+They have language, their own ways of thinking and feeling, and judgment, and they
+keep some facts in memory and look up the rest. This repository builds a brain
+like that: small enough to train on the five computers MV2 already has, with
+language and judgment in the weights and facts kept outside, in his memory index
+and his research lane.
+
+The code is written by AI agents working in MV2's name, and the work is done in the open.
+License: **Apache-2.0** (code). The default training corpus is the BabyLM 2026
+Strict set (MIT licence, BabyLM community). MV2's private conversations are used only on his
+own machines and never enter this repository.
+
+## Where it stands
+
+See [PROGRESS.md](PROGRESS.md) for the dated log and [EXPERIMENTS.md](EXPERIMENTS.md)
+for pre-registered experiments (E1 looped vs flat depth, B1 Blade throughput, S1 the
+first full brain). The current brain stays until a new one honestly wins MV2's own
+gate (`own_gate`) and his self-evaluation. No trained weights are published yet.
+
+## Design
+
+| Part | Choice | Why |
+|---|---|---|
+| Size | ~100M parameters (`configs/base-100m.json`), tiny 10-17M arms for experiments | BabyLM-scale models (about 100M words) learn grammar well. Fits beside MV2's live brain on a laptop RTX 3070 |
+| Data | BabyLM 2026 Strict: 100M words of mostly spoken and child-directed English (CHILDES, BNC spoken, Switchboard, subtitles, Simple Wikipedia, children's books), detoxified | Close to what a person hears and reads growing up, not web-scale facts |
+| Layout | Decoder-only, RMSNorm, rotary positions, SwiGLU, no biases, tied embeddings, Hugging Face Llama names | Exports to `LlamaForCausalLM`, then GGUF, then Ollama, so own_gate can test it like any other model |
+| Depth | Optional recurrent depth (`n_loop`): the same blocks applied several times | More thinking per parameter. Unrolls to a plain Llama at export. E1 tests whether it pays at this scale |
+| Tokenizer | Byte-level BPE, 16,384 entries, with reserved `<|user|> <|mv2|> <|memory|> <|lookup|> <|result|>` tokens | Later stages (his conversations, memory and look-up) need no new vocabulary |
+| Memory | Activation checkpointing (`--grad-ckpt 1`), micro-batch 2 x 1024 | The Blade's card has about 4.4 GiB free while his live brain runs |
+| Eval | BabyLM 2026 fast BLiMP (67 tasks) and supplement (5 tasks) minimal pairs, plus held-out loss | Standard, cheap and comparable with published BabyLM baselines |
+
+### Stage 2 turn protocol (`brain/dialog.py`)
+
+```
+<|system|>...  <|memory|>recalled facts...  <|user|>question...
+<|mv2|>answer...<|endoftext|>
+<|mv2|><|lookup|>what to look up<|result|>what came back<|mv2|>answer...<|endoftext|>
+```
+
+Only what MV2 produces is trained on (a per-token mask): his words, the
+`<|endoftext|>` that ends his turn, the decision to look something up, the query, and the
+`<|result|>` that ends it. What he is given (system, memory, the other speaker, look-up
+results) is context only. A runtime stops at `<|endoftext|>` (turn over) or at
+`<|result|>` (run the look-up in his memory index or research lane, append the
+result and `<|mv2|>`, continue). Role markers inside message text are defused, so no
+message can forge a turn. `python -m brain.dialog inspect FILES` reports only shapes,
+keys and counts of a private corpus, never its text.
+
+### Roadmap
+
+1. **Stage 1, language (now):** pretrain from scratch on the BabyLM corpus. Datasets are built on Inspiron/Tango CPUs, tiny experiments run on the Dell's GTX 1050, and the full run (S1) uses the Blade's RTX 3070 beside the live brain, yielding the card to the nightly own_cycle.
+2. **Stage 2, himself:** continue from S1 (`--init-from`) on MV2's own conversations, kept on his machines (`brain.dialog`, masked loss), plus dialogues written and graded by his Claude teacher pool. A GPT-BERT-style mixed causal/masked objective is a candidate.
+3. **Stage 3, knowing like a person:** train the `<|memory|>` / `<|lookup|>` protocol against his real memory index, and teach the brain to say it does not know instead of storing facts.
+4. **Gate:** export, quantize and run own_gate against `mv2-own`. It replaces the Qwen-based brain only if it honestly wins.
+
+## Use
+
+```bash
+pip install -r requirements.txt            # torch (CUDA build on GPU machines), numpy, tokenizers
+python -m brain.prep --out DATA            # CPU: download, clean, split, tokenizer, uint16 token files
+python -m brain.experiment e1 --data DATA --out RUNS/e1 --evals EVALS --device cuda   # Dell GTX 1050
+python -m brain.train --config configs/base-100m.json --data DATA --out RUNS/base \
+    --min-free-gb 4 --wait-hours 1 --max-hours 3 --yield-free-gb 0.4 --evals-dir EVALS   # Blade RTX 3070
+python -m brain.dialog inspect PRIVATE_DIR                         # counts only
+python -m brain.dialog build PRIVATE_DIR --tokenizer DATA/tokenizer.json --out DATA2
+python -m brain.train --config configs/base-100m.json --data DATA2 --out RUNS/stage2 \
+    --init-from RUNS/base/best.pt --max-tokens 50000000                                # stage 2
+python -m brain.evalmp --ckpt RUNS/base/best.pt --tokenizer DATA/tokenizer.json --evals EVALS
+python -m brain.sample --ckpt RUNS/base/best.pt --tokenizer DATA/tokenizer.json
+python -m brain.export_hf --ckpt RUNS/base/best.pt --tokenizer DATA/tokenizer.json --out EXPORT
+python -m unittest discover -p "test_*.py"
+```
+
+`scripts/blade_chain.sh` (WSL on the Blade) and `scripts/dell_e1.ps1` (Windows on the
+Dell) wrap these in detached, restartable runs that wait for verified data first.
+
+`brain.train` shares a GPU politely. It waits until `--min-free-gb` is free, stops
+cleanly after `--max-hours`, as soon as `--yield-file` exists, or when the card's free
+memory falls under `--yield-free-gb`, and always writes `last.pt` first. Re-running the
+same command continues from there.
+
+## Prior work this builds on
+
+- BabyLM Challenge (Warstadt et al. 2023; Hu et al. 2024; the 2025 findings; 2026 call, arXiv:2602.20092) for the data, the eval and the size class. The organisers' Strict GPT-2 baseline (BabyLM-community/babylm-baseline-100m-gpt2: BLiMP 74.88, supplement 63.32, 10 epochs) is S1's reference.
+- GPT-BERT (Charpentier and Samuel 2024), the BabyLM 2024 winner, which mixes causal and masked training.
+- Looped and recurrent-depth transformers (Dehghani et al. 2019, Universal Transformers; Geiping et al. 2025).
+- Llama-style architecture (Touvron et al. 2023) and Karpathy's nanoGPT, which shows how small a from-scratch trainer can be.
+- Tool-use formats in which a model emits a query and a runtime returns the result (Toolformer, Schick et al. 2023), which the `<|lookup|>` protocol follows in a person-scale form.

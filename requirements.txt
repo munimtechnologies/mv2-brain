@@ -1,0 +1,5 @@
+# On GPU machines install torch from the matching CUDA index first, for example:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu126   (GTX 1050 / Pascal needs cu126)
+torch>=2.4
+numpy>=1.26
+tokenizers>=0.19

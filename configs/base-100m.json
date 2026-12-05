@@ -1,0 +1,7 @@
+{
+ "note": "MV2's first full brain: 12 layers, d=768 (97.5M parameters), Llama-compatible. One epoch of BabyLM-2026-Strict is about 130M tokens; the budget is 10 epochs, the same as the BabyLM organisers' Strict baselines. Built for the Blade's RTX 3070 Laptop in bf16 beside MV2's live brain, which keeps about 3.5 GB of the 8 GB pinned (Blade report 2026-12-05: 4.4 GiB free in the day). Micro-batch 2 x 1024 with 32 accumulation steps (65,536 tokens per step) keeps the run near 3 GB; add --grad-ckpt 1 if it ever needs less.",
+ "model": {"vocab_size": 16384, "d_model": 768, "n_layer": 12, "n_head": 12, "n_loop": 1, "ctx": 1024},
+ "train": {"batch_size": 2, "block": 1024, "accum": 32, "lr": 0.0006, "min_lr_ratio": 0.1, "warmup_steps": 500,
+           "max_tokens": 1300000000, "eval_every": 250, "eval_batches": 80, "log_every": 10,
+           "ckpt_minutes": 20, "seed": 1337, "milestones_m": "10,20,50,100,200,300,400,500,650,800,1000,1300"}
+}

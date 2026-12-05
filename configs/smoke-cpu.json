@@ -1,0 +1,7 @@
+{
+ "note": "CPU smoke test of the whole pipeline (sealed container, minutes).",
+ "model": {"vocab_size": 4096, "d_model": 128, "n_layer": 2, "n_head": 4, "n_loop": 1, "ctx": 128},
+ "train": {"batch_size": 16, "block": 128, "accum": 1, "lr": 0.002, "min_lr_ratio": 0.1, "warmup_steps": 20,
+           "max_steps": 300, "eval_every": 100, "eval_batches": 10, "log_every": 25,
+           "ckpt_minutes": 5, "seed": 1337}
+}
