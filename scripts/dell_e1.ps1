@@ -1,14 +1,15 @@
 # Copyright 2026 Munim, Inc. Licensed under the Apache License, Version 2.0 (Apache-2.0).
 #
-# E1 on the Dell's GTX 1050: wait for verified data, run the pre-registered experiment
-# (finished arms are skipped, so it is safe to start again), then copy the small result
-# files (never .pt weights) to a downloads folder. Start it detached and hidden:
+# E1 on the Dell's GTX 1050: wait for verified data (pulling it from Inspiron as soon as
+# its build has finished), run the pre-registered experiment (finished arms are skipped,
+# so it is safe to start again), then copy the small result files (never .pt weights)
+# to a downloads folder. Start it detached and hidden:
 #   Start-Process -WindowStyle Hidden powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','E:\mv2-brain\code\scripts\dell_e1.ps1'
-# Progress: E:\mv2-brain\e1-status.txt
+# Progress: E:\mv2-brain\e1-status.txt (and fetch.log while it waits for data)
 param(
   [string]$Root = "E:\mv2-brain",
   [string]$Downloads = "E:\MV2-Pursuit\work\hands-downloads\own-brain-e1",
-  [double]$DataWaitHours = 24
+  [double]$DataWaitHours = 36
 )
 $ErrorActionPreference = "Continue"
 $data = Join-Path $Root "data\babylm26-strict-v1"
@@ -25,6 +26,7 @@ catch { Say "another dell_e1 is running; exiting"; exit 3 }
 
 # Low priority for this script and everything it starts.
 try { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' } catch {}
+Say "dell_e1 started (code $(git -C $code rev-parse --short HEAD 2>$null))"
 
 function Test-Data {
   foreach ($f in "manifest.json", "train.bin", "val.bin", "tokenizer.json") {
@@ -44,6 +46,12 @@ $deadline = (Get-Date).AddHours($DataWaitHours)
 while (-not (Test-Data)) {
   if ((Get-Date) -gt $deadline) { Say "no verified data after $DataWaitHours h; stopping"; exit 2 }
   Say "waiting for verified data in $data"
+  # Pull it from Inspiron once its build has finished (brain.fetch; exit 10 = not finished yet).
+  Push-Location $code
+  & $py -m brain.fetch --dest $data *>> (Join-Path $Root "fetch.log")
+  $fetched = ($LASTEXITCODE -eq 0)
+  Pop-Location
+  if ($fetched) { Say "fetched data from inspiron"; continue }
   Start-Sleep -Seconds 600
 }
 Say "data verified"
@@ -72,7 +80,7 @@ if (-not $graded) {
 }
 
 New-Item -ItemType Directory -Force -Path $Downloads | Out-Null
-foreach ($f in "e1.log", "e1.err", "e1-status.txt") {
+foreach ($f in "e1.log", "e1.err", "e1-status.txt", "fetch.log") {
   $p = Join-Path $Root $f
   if (Test-Path $p) { Copy-Item $p $Downloads -Force }
 }

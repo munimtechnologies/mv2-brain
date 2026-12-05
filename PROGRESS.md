@@ -2,6 +2,37 @@
 
 Newest first. Each run of MV2's own-brain work reads this before doing anything.
 
+## 2026-12-05 (evening): v0.1.2, data that travels by itself, stage 2 reads his real data shape, a GGUF path
+
+- **Where things stood.** v0.1.1 reached GitHub (commit f42740c). On the Blade, its 31 tests passed (1 skipped)
+  and `blade_chain.sh` started at 18:12Z. It is waiting for the dataset. Inspiron's dataset build has not
+  run yet: its job was filed while the code was still missing and gave up at its clone gate. Nothing has
+  trained yet.
+- **Stage-2 finding (counts only, from the Blade).** Running `brain.dialog inspect` on MV2's own-model data
+  gave 128,662 records and **0 usable**:
+  - 101,490 are preference records: context `messages` (user and system roles only) plus `chosen`, `rejected` and `origin`. v0.1.1 looked for his reply inside `messages`, found none and skipped them all ("no-mv2-turn").
+  - 26,487 are practice problems (`family`, `prompt`, `expected`, `check`, `seed`, `system`), which v0.1.1 did not know.
+  - 685 more records hold context only.
+- **Fixes in v0.1.2.**
+  - `brain.dialog` reads preference records: the chosen reply becomes his turn, and the rejected one never enters stage 2. It also handles a `chosen` that repeats the whole context.
+  - Practice problems are recognised but used only when `--shapes` asks for them, because a bare answer is not how he talks.
+  - Repeated conversations are dropped. The validation split now follows each conversation's content hash, so a repeat cannot sit on both sides.
+  - `inspect` now also reports value types, short origin labels, duplicate counts and reply-length quantiles, still with no text.
+- **`brain.fetch` + runners.**
+  - Both runners now pull the dataset from Inspiron themselves while they wait. They start only once Inspiron's `prep.done` says `exit 0`, check every sha256 and move the manifest in last.
+  - Under WSL, fetch falls back to Windows' ssh.exe.
+  - The data wait is now 36 h.
+- **`brain.gguf_export`.**
+  - Writes the brain straight to a llama-architecture GGUF plus an Ollama Modelfile with the turn protocol, so the gate path no longer depends on llama.cpp's converter recognising a brand-new tokenizer.
+  - A unit test proves the q/k permutation gives identical attention scores under llama.cpp's adjacent-pair rotary layout.
+  - `--check` compares tokens and logits against llama-cpp-python. The sealed smoke job v3 runs this end to end.
+- **`brain.evalhf`.**
+  - Scores any Hugging Face causal LM on the same 72 minimal-pair tasks with the same rule as `brain.evalmp`, so S1's P3 compares against the organisers' GPT-2 baseline scored by us, not only against their published number.
+  - A sealed CPU job scores that baseline now.
+
+Next: collect the dataset (Inspiron), B1 and the first S1 milestones (Blade), E1 (Dell), the baseline score and
+the smoke v3 GGUF parity check. Then build `mv2-dialog-v1` from his preference records on the Blade.
+
 ## 2026-12-05 (afternoon): v0.1.1, the code reaches GitHub; stage-2 data path; detached runners
 
 - **What went wrong in the morning.** v0.1.0's publish ran the tests first, and one failed: the end-to-end

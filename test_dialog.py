@@ -39,6 +39,35 @@ class NormalizeTests(unittest.TestCase):
                                                  {"role": "mv2", "content": "y"}]})
         self.assertEqual(msgs, [("user", "x"), ("mv2", "y")])
 
+    def test_preference_shape(self):
+        # The shape of MV2's own-cycle best turns: context messages with no reply, plus chosen/rejected.
+        ctx = [{"role": "system", "content": "s"}, {"role": "user", "content": "q"}]
+        for chosen in ("good", {"role": "assistant", "content": "good"},
+                       [{"role": "assistant", "content": "good"}]):
+            msgs, shape = dialog.normalize({"messages": ctx, "chosen": chosen, "rejected": "bad", "origin": "x"})
+            self.assertEqual(shape, "preference")
+            self.assertEqual(msgs, [("system", "s"), ("user", "q"), ("mv2", "good")])
+        # "chosen" that repeats the whole context (TRL's implicit-prompt form) is not doubled.
+        full = ctx + [{"role": "assistant", "content": "good"}]
+        msgs, _ = dialog.normalize({"messages": ctx, "chosen": full, "rejected": "bad"})
+        self.assertEqual(msgs, [("system", "s"), ("user", "q"), ("mv2", "good")])
+        # The rejected reply never enters the conversation.
+        self.assertNotIn("bad", json.dumps(msgs))
+        # Context alone is still not usable.
+        self.assertEqual(dialog.normalize({"messages": ctx})[1], "no-mv2-turn")
+
+    def test_practice_shape(self):
+        msgs, shape = dialog.normalize({"family": "knap", "prompt": "p", "expected": 42, "check": "exact",
+                                        "seed": 1, "system": "sys"})
+        self.assertEqual((msgs, shape), ([("system", "sys"), ("user", "p"), ("mv2", "42")], "practice"))
+        msgs, _ = dialog.normalize({"prompt": "p", "expected": [1, 2], "system": ""})
+        self.assertEqual(msgs, [("user", "p"), ("mv2", "[1, 2]")])
+
+    def test_prompt_as_messages(self):
+        msgs, shape = dialog.normalize({"prompt": [{"role": "user", "content": "q"}],
+                                        "chosen": [{"role": "assistant", "content": "a"}]})
+        self.assertEqual((msgs, shape), ([("user", "q"), ("mv2", "a")], "prompt-response"))
+
     def test_rejects(self):
         self.assertEqual(dialog.normalize({"foo": 1})[1], "unknown-shape")
         self.assertEqual(dialog.normalize({"messages": [{"role": "user", "content": "only me"}]})[1], "no-mv2-turn")
@@ -98,6 +127,27 @@ class InspectTests(unittest.TestCase):
             self.assertEqual(res["skipped"], {"bad-json": 1})
             self.assertNotIn(secret, json.dumps(res))
 
+    def test_inspect_preference_types_labels_and_duplicates(self):
+        with tempfile.TemporaryDirectory(prefix="mv2-brain-test-", ignore_cleanup_errors=True) as d:
+            secret = "a secret question"
+            ctx = [{"role": "user", "content": secret}]
+            recs = [{"messages": ctx, "chosen": "my private reply", "rejected": "no", "origin": "own_cycle"},
+                    {"messages": ctx, "chosen": "my private reply", "rejected": "other", "origin": "own_cycle"},
+                    {"messages": ctx, "chosen": "x", "rejected": "y", "origin": "a label with spaces " + secret},
+                    {"family": "knap", "prompt": secret, "expected": 3, "check": "exact", "system": "s"}]
+            (Path(d) / "b.jsonl").write_text("\n".join(json.dumps(r) for r in recs), encoding="utf-8")
+            res = dialog.inspect([d])
+            self.assertEqual(res["shapes"], {"preference": 3, "practice": 1})
+            self.assertEqual(res["unique_conversations"], 3)
+            self.assertEqual(res["duplicates"], {"preference": 1})
+            self.assertEqual(res["value_types"]["chosen"], {"str": 3})
+            self.assertEqual(res["value_types"]["expected"], {"number": 1})
+            self.assertEqual(res["labels"]["origin"], {"own_cycle": 2, "<other>": 1})
+            self.assertEqual(res["mv2_reply_chars"]["preference"]["n"], 3)
+            text = json.dumps(res)
+            self.assertNotIn("secret", text)
+            self.assertNotIn("private", text)
+
 
 @unittest.skipUnless(HAVE_TOKENIZERS, "tokenizers not installed")
 class BuildTests(unittest.TestCase):
@@ -139,6 +189,30 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(ids.count(0), 2 * man["splits"]["train"]["conversations"])
             self.assertEqual(man["roles"]["result"], 300)
             self.assertNotIn("hello", (d / "out" / "manifest.json").read_text())
+
+    def test_build_shapes_and_dedupe(self):
+        from brain import prep
+        with tempfile.TemporaryDirectory(prefix="mv2-brain-test-", ignore_cleanup_errors=True) as d:
+            d = Path(d)
+            prep.train_tokenizer(iter(["how are you today", "fine and you"] * 50), 300, d / "tokenizer.json")
+            recs = []
+            for i in range(200):
+                ctx = [{"role": "user", "content": f"how are you {i}"}]
+                recs.append({"messages": ctx, "chosen": "fine and you", "rejected": "no", "origin": "o"})
+                recs.append({"messages": ctx, "chosen": "fine and you", "rejected": "other", "origin": "o"})
+                recs.append({"family": "f", "prompt": f"today {i}", "expected": i, "check": "exact", "system": "s"})
+            src = d / "mix.jsonl"
+            src.write_text("\n".join(json.dumps(r) for r in recs), encoding="utf-8")
+            man = dialog.build([src], d / "tokenizer.json", d / "out", val_frac=0.1)
+            self.assertEqual(man["shapes_used"], {"preference": 200})
+            self.assertEqual(man["skipped"], {"duplicate": 200, "shape-not-selected:practice": 200})
+            self.assertEqual(man["splits"]["train"]["conversations"] + man["splits"]["val"]["conversations"], 200)
+            self.assertGreater(man["splits"]["val"]["conversations"], 0)
+            man = dialog.build([src], d / "tokenizer.json", d / "out2", val_frac=0.1,
+                               shapes=dialog.ALL_SHAPES, dedupe=False)
+            self.assertEqual(man["shapes_used"], {"preference": 400, "practice": 200})
+            with self.assertRaises(SystemExit):
+                dialog.build([src], d / "tokenizer.json", d / "out3", shapes=("nope",))
 
 
 if __name__ == "__main__":

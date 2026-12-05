@@ -12,6 +12,8 @@
 #   unit active), when $ROOT/YIELD exists, or when free VRAM drops under YIELD_FREE_GB
 #   (someone else needs memory), and waits for own_cycle to finish before going on;
 # - one session at a time; a lock file stops a second copy.
+# While it waits for data it pulls the finished dataset from Inspiron itself
+# (brain.fetch: only after Inspiron's prep.done says "exit 0", sha256-checked).
 # Everything it writes stays under $ROOT. Progress: $ROOT/chain.log and $ROOT/reports/.
 set -u
 ROOT=${BRAIN_ROOT:-/root/mv2-brain}
@@ -20,7 +22,7 @@ RUN=${RUN:-$ROOT/runs/base-100m-v1}
 CONFIG=${CONFIG:-configs/base-100m.json}
 SESSION_HOURS=${SESSION_HOURS:-3}
 MAX_WALL_HOURS=${MAX_WALL_HOURS:-48}
-DATA_WAIT_HOURS=${DATA_WAIT_HOURS:-24}
+DATA_WAIT_HOURS=${DATA_WAIT_HOURS:-36}
 MIN_FREE_GB=${MIN_FREE_GB:-4.0}
 YIELD_FREE_GB=${YIELD_FREE_GB:-0.4}
 PY=$ROOT/venv/bin/python
@@ -51,6 +53,7 @@ minutes_before_quiet() {
 }
 cd "$ROOT/code" || { say "no code at $ROOT/code"; exit 2; }
 start=$(date +%s)
+say "blade_chain started (code $(git -C "$ROOT/code" rev-parse --short HEAD 2>/dev/null))"
 
 # 1. Data gate: all four files, and train/val sha256 equal to the manifest.
 data_ok() {
@@ -72,6 +75,8 @@ waited=0
 until data_ok; do
   if [ "$waited" -ge $((DATA_WAIT_HOURS * 60)) ]; then say "no verified data after ${DATA_WAIT_HOURS} h; stopping"; exit 2; fi
   [ $((waited % 60)) -eq 0 ] && say "waiting for verified data in $DATA"
+  # Pull it from Inspiron once its build has finished (exit 10 = not finished yet).
+  if "$PY" -m brain.fetch --dest "$DATA" >> "$REPORTS/fetch.log" 2>&1; then say "fetched data from inspiron"; continue; fi
   sleep 600; waited=$((waited + 10))
 done
 say "data verified"

@@ -3,3 +3,7 @@
 torch>=2.4
 numpy>=1.26
 tokenizers>=0.19
+# Optional:
+#   gguf           brain.gguf_export (GGUF + Ollama Modelfile for own_gate)
+#   llama-cpp-python   brain.gguf_export --check (logits parity with llama.cpp)
+#   transformers   brain.evalhf (score a Hugging Face baseline the same way)

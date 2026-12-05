@@ -19,14 +19,21 @@ puts before each of his turns) has mask 0. A runtime therefore stops generating 
 <|mv2|>, continue).
 
 Input: JSONL files (or folders of them, or .json files holding a list), one
-conversation per record, in any of these shapes:
+conversation per record, in any of these shapes (the name in brackets is the shape):
+  {"messages": [...], "chosen": "..." | {...} | [...], "rejected": ...}   [preference]
+      the context plus the reply he preferred (his own-cycle best turns); the
+      rejected reply is kept out of stage 2 (it is for a later preference stage)
   {"messages": [{"role": "user"|"assistant"|"mv2"|"system"|"memory"|"lookup"|"result"|"tool", "content": "..."}]}
-  {"conversations": [{"from": "human"|"gpt"|..., "value": "..."}]}       (ShareGPT)
-  {"prompt": "...", "response"|"completion"|"answer"|"chosen": "..."}
-  {"instruction": "...", "input": "...", "output": "..."}                    (Alpaca)
+                                                                              [messages]
+  {"conversations": [{"from": "human"|"gpt"|..., "value": "..."}]}           [sharegpt]
+  {"prompt": "..." | [...], "response"|"completion"|"answer"|"chosen": "..."} [prompt-response]
+  {"instruction": "...", "input": "...", "output": "..."}                    [alpaca]
+  {"prompt": "...", "expected": ..., "system": "..."}                         [practice]
+      a practice problem with its expected answer; left out of a build unless
+      --shapes names it, because a bare answer is not how he talks
 
-  python -m brain.dialog inspect FILES...      # shapes, keys and role counts only, no text
-  python -m brain.dialog build FILES... --tokenizer DATA1/tokenizer.json --out DATA2
+  python -m brain.dialog inspect FILES...      # shapes, keys, types and counts only, no text
+  python -m brain.dialog build FILES... --tokenizer DATA1/tokenizer.json --out DATA2 [--shapes ...]
 """
 from __future__ import annotations
 
@@ -35,6 +42,7 @@ import collections
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 import zlib
@@ -53,6 +61,10 @@ ROLE_ALIASES = {
 }
 EOT = "<|endoftext|>"
 TRAINED_ROLES = ("mv2", "lookup")
+ALL_SHAPES = ("preference", "messages", "sharegpt", "prompt-response", "alpaca", "practice")
+DEFAULT_SHAPES = ("preference", "messages", "sharegpt", "prompt-response", "alpaca")
+ANSWER_KEYS = ("response", "completion", "answer", "chosen")
+_LABEL_OK = re.compile(r"^[A-Za-z0-9_.:/+-]{1,40}$")
 
 
 def sanitize(text: str) -> str:
@@ -69,28 +81,51 @@ def _content(v) -> str:
     return "" if v is None else str(v)
 
 
+def _as_messages(v, default_role: str) -> list:
+    """A reply or prompt given as a string, one message dict, or a list of message dicts."""
+    if isinstance(v, dict) and ("content" in v or "value" in v):
+        return [(v.get("role") or v.get("from") or default_role, v.get("content", v.get("value")))]
+    if isinstance(v, list) and v and all(isinstance(m, dict) and ("content" in m or "value" in m) for m in v):
+        return [(m.get("role") or m.get("from") or default_role, m.get("content", m.get("value"))) for m in v]
+    return [(default_role, v)]
+
+
+def _shape_and_messages(rec: dict):
+    if isinstance(rec.get("messages"), list):
+        msgs = [(m.get("role"), m.get("content")) for m in rec["messages"] if isinstance(m, dict)]
+        if rec.get("chosen") is not None:
+            reply = _as_messages(rec["chosen"], "assistant")
+            if len(reply) > len(msgs) and reply[:len(msgs)] == msgs:
+                return "preference", reply  # "chosen" already repeats the context
+            return "preference", msgs + reply
+        return "messages", msgs
+    if isinstance(rec.get("conversations"), list):
+        return "sharegpt", [(m.get("from") or m.get("role"), m.get("value", m.get("content")))
+                            for m in rec["conversations"] if isinstance(m, dict)]
+    if "prompt" in rec and any(k in rec for k in ANSWER_KEYS):
+        ans = next(rec[k] for k in ANSWER_KEYS if k in rec)
+        return "prompt-response", _as_messages(rec["prompt"], "user") + _as_messages(ans, "assistant")
+    if "instruction" in rec and "output" in rec:
+        q = _content(rec["instruction"])
+        if _content(rec.get("input")):
+            q = q + "\n\n" + _content(rec["input"])
+        return "alpaca", [("user", q), ("mv2", rec["output"])]
+    if "prompt" in rec and "expected" in rec:
+        exp = rec["expected"]
+        if not isinstance(exp, str):
+            exp = json.dumps(exp, ensure_ascii=False) if isinstance(exp, (list, dict)) else str(exp)
+        head = [("system", rec["system"])] if isinstance(rec.get("system"), str) and rec["system"].strip() else []
+        return "practice", head + _as_messages(rec["prompt"], "user") + [("mv2", exp)]
+    return None, None
+
+
 def normalize(rec) -> tuple[list[tuple[str, str]] | None, str]:
     """Return ([(role, text), ...], shape) or (None, reason) for one record."""
     if isinstance(rec, list):
         rec = {"messages": rec}
     if not isinstance(rec, dict):
         return None, "not-an-object"
-    msgs = None
-    shape = ""
-    if isinstance(rec.get("messages"), list):
-        msgs, shape = [(m.get("role"), m.get("content")) for m in rec["messages"] if isinstance(m, dict)], "messages"
-    elif isinstance(rec.get("conversations"), list):
-        msgs = [(m.get("from") or m.get("role"), m.get("value", m.get("content")))
-                for m in rec["conversations"] if isinstance(m, dict)]
-        shape = "sharegpt"
-    elif "prompt" in rec and any(k in rec for k in ("response", "completion", "answer", "chosen")):
-        ans = next(rec[k] for k in ("response", "completion", "answer", "chosen") if k in rec)
-        msgs, shape = [("user", rec["prompt"]), ("mv2", ans)], "prompt-response"
-    elif "instruction" in rec and "output" in rec:
-        q = _content(rec["instruction"])
-        if _content(rec.get("input")):
-            q = q + "\n\n" + _content(rec["input"])
-        msgs, shape = [("user", q), ("mv2", rec["output"])], "alpaca"
+    shape, msgs = _shape_and_messages(rec)
     if msgs is None:
         return None, "unknown-shape"
     out = []
@@ -104,6 +139,13 @@ def normalize(rec) -> tuple[list[tuple[str, str]] | None, str]:
     if not any(r == "mv2" and t for r, t in out):
         return None, "no-mv2-turn"
     return out, shape
+
+
+def conversation_digest(msgs) -> str:
+    h = hashlib.sha1()
+    for r, t in msgs:
+        h.update(r.encode("utf-8") + b"\x00" + t.encode("utf-8") + b"\x01")
+    return h.hexdigest()
 
 
 def iter_records(paths):
@@ -178,11 +220,37 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _type_name(v) -> str:
+    if isinstance(v, list):
+        if v and all(isinstance(m, dict) for m in v):
+            return "list-of-objects"
+        return "list"
+    return {str: "str", dict: "object", bool: "bool", int: "number", float: "number"}.get(type(v), type(v).__name__)
+
+
+def _quantiles(xs) -> dict:
+    if not xs:
+        return {}
+    xs = sorted(xs)
+    pick = lambda q: xs[min(len(xs) - 1, int(q * len(xs)))]  # noqa: E731
+    return {"n": len(xs), "p10": pick(0.1), "p50": pick(0.5), "p90": pick(0.9), "max": xs[-1]}
+
+
 def inspect(paths) -> dict:
-    """Counts only: shapes, top-level keys, roles, reasons for skipping. Never any text."""
+    """Counts only: shapes, keys, value types, roles, lengths and skip reasons. Never any text.
+
+    The one exception to "counts only" is the value of an "origin"/"source"/"family"
+    field, and only when it is a short label (letters, digits and _ . : / + -, at most
+    40 characters); anything else is counted as "<other>".
+    """
     shapes, keys, roles, skips = (collections.Counter() for _ in range(4))
-    n = 0
+    types = collections.defaultdict(collections.Counter)
+    labels = collections.defaultdict(collections.Counter)
+    reply_chars = collections.defaultdict(list)
     turns = []
+    seen = set()
+    dupes = collections.Counter()
+    n = 0
     for _key, rec, err in iter_records(paths):
         n += 1
         if err:
@@ -190,6 +258,13 @@ def inspect(paths) -> dict:
             continue
         if isinstance(rec, dict):
             keys.update(k[:40] for k in rec.keys())
+            for k in ("chosen", "rejected", "expected", "prompt", "response", "messages", "check"):
+                if k in rec:
+                    types[k][_type_name(rec[k])] += 1
+            for k in ("origin", "source", "family"):
+                if k in rec:
+                    v = rec[k]
+                    labels[k][v if isinstance(v, str) and _LABEL_OK.match(v) else "<other>"] += 1
             for field in ("messages", "conversations"):
                 if isinstance(rec.get(field), list):
                     for m in rec[field]:
@@ -198,16 +273,33 @@ def inspect(paths) -> dict:
         msgs, why = normalize(rec)
         if msgs is None:
             skips[why] += 1
-        else:
-            shapes[why] += 1
-            turns.append(len(msgs))
+            continue
+        shapes[why] += 1
+        turns.append(len(msgs))
+        reply_chars[why].append(sum(len(t) for r, t in msgs if r == "mv2"))
+        d = conversation_digest(msgs)
+        if d in seen:
+            dupes[why] += 1
+        seen.add(d)
+    for k in labels:
+        if len(labels[k]) > 50:  # too many distinct values to be labels: keep counts only
+            labels[k] = collections.Counter({"<distinct values>": len(labels[k])})
     return {"records": n, "usable": sum(shapes.values()), "shapes": dict(shapes),
-            "top_level_keys": dict(keys.most_common(30)), "raw_roles": dict(roles.most_common(30)),
+            "unique_conversations": len(seen), "duplicates": dict(dupes),
+            "top_level_keys": dict(keys.most_common(30)), "value_types": {k: dict(v) for k, v in types.items()},
+            "labels": {k: dict(v.most_common(50)) for k, v in labels.items()},
+            "raw_roles": dict(roles.most_common(30)),
+            "mv2_reply_chars": {k: _quantiles(v) for k, v in reply_chars.items()},
             "skipped": dict(skips), "mean_turns": round(sum(turns) / len(turns), 2) if turns else 0}
 
 
-def build(paths, tokenizer: Path, out: Path, val_frac: float = 0.02, version: str = "mv2-dialog-v1") -> dict:
+def build(paths, tokenizer: Path, out: Path, val_frac: float = 0.02, version: str = "mv2-dialog-v1",
+          shapes=DEFAULT_SHAPES, dedupe: bool = True) -> dict:
     from tokenizers import Tokenizer
+    shapes = tuple(shapes)
+    bad = [s for s in shapes if s not in ALL_SHAPES]
+    if bad:
+        raise SystemExit(f"unknown shapes {bad}; choose from {', '.join(ALL_SHAPES)}")
     tok = Tokenizer.from_file(str(tokenizer))
     ids_of = {t: tok.token_to_id(t) for t in [EOT, *ROLE_TOKENS.values()]}
     missing = [t for t, i in ids_of.items() if i is None]
@@ -220,6 +312,8 @@ def build(paths, tokenizer: Path, out: Path, val_frac: float = 0.02, version: st
     stats = {s: {"conversations": 0, "tokens": 0, "trained_tokens": 0} for s in ("train", "val")}
     skipped = collections.Counter()
     roles = collections.Counter()
+    used_shapes = collections.Counter()
+    seen = set()
     handles = {}
     for s in ("train", "val"):
         handles[s] = (open(out / f"{s}.bin.part", "wb"), open(out / f"{s}.mask.part", "wb"))
@@ -232,9 +326,20 @@ def build(paths, tokenizer: Path, out: Path, val_frac: float = 0.02, version: st
             if msgs is None:
                 skipped[why] += 1
                 continue
+            if why not in shapes:
+                skipped[f"shape-not-selected:{why}"] += 1
+                continue
+            digest = conversation_digest(msgs)
+            if dedupe:
+                if digest in seen:
+                    skipped["duplicate"] += 1
+                    continue
+                seen.add(digest)
             ids, mask = encode_conversation(msgs, tok, ids_of)
             roles.update(r for r, _ in msgs)
-            s = "val" if is_val(key, val_frac) else "train"
+            used_shapes[why] += 1
+            # Split by content, so a repeated conversation can never sit in both splits.
+            s = "val" if is_val(digest, val_frac) else "train"
             a_ids, a_mask = array("H", ids), array("B", mask)
             if sys.byteorder != "little":
                 a_ids.byteswap()
@@ -256,7 +361,8 @@ def build(paths, tokenizer: Path, out: Path, val_frac: float = 0.02, version: st
     (out / "tokenizer.json").write_bytes(Path(tokenizer).read_bytes())
     manifest = {"version": version, "kind": "stage-2 dialogue (private: never publish this folder)",
                 "tokenizer_sha256": sha256_file(out / "tokenizer.json"), "val_frac": val_frac,
-                "split_rule": "crc32('<file name>:<record index>') % 100000 < val_frac*100000 -> val",
+                "split_rule": "crc32(sha1 of the normalized conversation) % 100000 < val_frac*100000 -> val",
+                "shapes_selected": list(shapes), "shapes_used": dict(used_shapes), "dedupe": dedupe,
                 "splits": stats, "roles": dict(roles), "skipped": dict(skipped),
                 "token_dtype": "uint16 little-endian; mask uint8 (1 = trained)",
                 "seconds": round(time.time() - started, 1),
@@ -268,7 +374,7 @@ def build(paths, tokenizer: Path, out: Path, val_frac: float = 0.02, version: st
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    pi = sub.add_parser("inspect", help="shapes, keys and role counts only (no text)")
+    pi = sub.add_parser("inspect", help="shapes, keys, types and counts only (no text)")
     pi.add_argument("paths", nargs="+")
     pb = sub.add_parser("build", help="write train/val .bin + .mask and manifest.json")
     pb.add_argument("paths", nargs="+")
@@ -276,13 +382,19 @@ def main(argv=None):
     pb.add_argument("--out", required=True)
     pb.add_argument("--val-frac", type=float, default=0.02)
     pb.add_argument("--version", default="mv2-dialog-v1")
+    pb.add_argument("--shapes", default=",".join(DEFAULT_SHAPES),
+                    help=f"comma list of shapes to use (any of {', '.join(ALL_SHAPES)}; 'all' for every one)")
+    pb.add_argument("--keep-duplicates", action="store_true", help="do not drop repeated conversations")
     a = ap.parse_args(argv)
     if a.cmd == "inspect":
         res = inspect(a.paths)
     else:
-        res = build(a.paths, Path(a.tokenizer).expanduser(), Path(a.out).expanduser(), a.val_frac, a.version)
+        shapes = ALL_SHAPES if a.shapes == "all" else tuple(s.strip() for s in a.shapes.split(",") if s.strip())
+        res = build(a.paths, Path(a.tokenizer).expanduser(), Path(a.out).expanduser(), a.val_frac, a.version,
+                    shapes=shapes, dedupe=not a.keep_duplicates)
         res = {"splits": {s: {k: v for k, v in d.items() if not k.startswith("sha")}
-                          for s, d in res["splits"].items()}, "skipped": res["skipped"], "roles": res["roles"]}
+                          for s, d in res["splits"].items()}, "shapes_used": res["shapes_used"],
+               "skipped": res["skipped"], "roles": res["roles"]}
     print(json.dumps(res, indent=1), flush=True)
     return res
 

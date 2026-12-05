@@ -29,11 +29,11 @@ gate (`own_gate`) and his self-evaluation. No trained weights are published yet.
 |---|---|---|
 | Size | ~100M parameters (`configs/base-100m.json`), tiny 10-17M arms for experiments | BabyLM-scale models (about 100M words) learn grammar well. Fits beside MV2's live brain on a laptop RTX 3070 |
 | Data | BabyLM 2026 Strict: 100M words of mostly spoken and child-directed English (CHILDES, BNC spoken, Switchboard, subtitles, Simple Wikipedia, children's books), detoxified | Close to what a person hears and reads growing up, not web-scale facts |
-| Layout | Decoder-only, RMSNorm, rotary positions, SwiGLU, no biases, tied embeddings, Hugging Face Llama names | Exports to `LlamaForCausalLM`, then GGUF, then Ollama, so own_gate can test it like any other model |
+| Layout | Decoder-only, RMSNorm, rotary positions, SwiGLU, no biases, tied embeddings, Hugging Face Llama names | Exports to `LlamaForCausalLM` or straight to GGUF, then Ollama, so own_gate can test it like any other model |
 | Depth | Optional recurrent depth (`n_loop`): the same blocks applied several times | More thinking per parameter. Unrolls to a plain Llama at export. E1 tests whether it pays at this scale |
 | Tokenizer | Byte-level BPE, 16,384 entries, with reserved `<|user|> <|mv2|> <|memory|> <|lookup|> <|result|>` tokens | Later stages (his conversations, memory and look-up) need no new vocabulary |
 | Memory | Activation checkpointing (`--grad-ckpt 1`), micro-batch 2 x 1024 | The Blade's card has about 4.4 GiB free while his live brain runs |
-| Eval | BabyLM 2026 fast BLiMP (67 tasks) and supplement (5 tasks) minimal pairs, plus held-out loss | Standard, cheap and comparable with published BabyLM baselines |
+| Eval | BabyLM 2026 fast BLiMP (67 tasks) and supplement (5 tasks) minimal pairs, plus held-out loss; the organisers' GPT-2 baseline scored by the same rule (`brain.evalhf`) | Standard, cheap and comparable with published BabyLM baselines |
 
 ### Stage 2 turn protocol (`brain/dialog.py`)
 
@@ -50,20 +50,38 @@ results) is context only. A runtime stops at `<|endoftext|>` (turn over) or at
 `<|result|>` (run the look-up in his memory index or research lane, append the
 result and `<|mv2|>`, continue). Role markers inside message text are defused, so no
 message can forge a turn. `python -m brain.dialog inspect FILES` reports only shapes,
-keys and counts of a private corpus, never its text.
+keys, value types and counts of a private corpus, never its text.
+
+Accepted shapes: OpenAI messages, ShareGPT, prompt/response, Alpaca, **preference
+records** (context messages plus `chosen`/`rejected`; the chosen reply becomes his
+turn, the rejected one is kept for a later preference stage) and practice problems
+(`prompt` + `expected`, only when asked for with `--shapes`). Repeated conversations
+are dropped, and the train/validation split is decided by each conversation's content
+hash, so a repeat can never sit on both sides.
+
+### Exporting for the gate (`brain/gguf_export.py`)
+
+`python -m brain.gguf_export --ckpt RUN/best.pt --tokenizer DATA/tokenizer.json --out X.gguf`
+writes a llama-architecture GGUF and an Ollama `Modelfile` with the turn protocol above
+(stops at `<|endoftext|>`, `<|result|>` and `<|user|>`). It does not go through
+llama.cpp's `convert_hf_to_gguf.py`, which identifies BPE tokenizers by a hash and
+refuses new ones. The q/k rows are permuted per head from the rotate-half to the
+adjacent-pair rotary layout (a unit test checks the attention scores are identical);
+`--check` compares tokenization and logits against llama-cpp-python.
 
 ### Roadmap
 
 1. **Stage 1, language (now):** pretrain from scratch on the BabyLM corpus. Datasets are built on Inspiron/Tango CPUs, tiny experiments run on the Dell's GTX 1050, and the full run (S1) uses the Blade's RTX 3070 beside the live brain, yielding the card to the nightly own_cycle.
 2. **Stage 2, himself:** continue from S1 (`--init-from`) on MV2's own conversations, kept on his machines (`brain.dialog`, masked loss), plus dialogues written and graded by his Claude teacher pool. A GPT-BERT-style mixed causal/masked objective is a candidate.
 3. **Stage 3, knowing like a person:** train the `<|memory|>` / `<|lookup|>` protocol against his real memory index, and teach the brain to say it does not know instead of storing facts.
-4. **Gate:** export, quantize and run own_gate against `mv2-own`. It replaces the Qwen-based brain only if it honestly wins.
+4. **Gate:** export to GGUF, load into Ollama and run own_gate against `mv2-own`. It replaces the Qwen-based brain only if it honestly wins.
 
 ## Use
 
 ```bash
 pip install -r requirements.txt            # torch (CUDA build on GPU machines), numpy, tokenizers
 python -m brain.prep --out DATA            # CPU: download, clean, split, tokenizer, uint16 token files
+python -m brain.fetch --dest DATA          # pull a finished, sha256-checked dataset from the builder (ssh alias inspiron)
 python -m brain.experiment e1 --data DATA --out RUNS/e1 --evals EVALS --device cuda   # Dell GTX 1050
 python -m brain.train --config configs/base-100m.json --data DATA --out RUNS/base \
     --min-free-gb 4 --wait-hours 1 --max-hours 3 --yield-free-gb 0.4 --evals-dir EVALS   # Blade RTX 3070
@@ -72,13 +90,18 @@ python -m brain.dialog build PRIVATE_DIR --tokenizer DATA/tokenizer.json --out D
 python -m brain.train --config configs/base-100m.json --data DATA2 --out RUNS/stage2 \
     --init-from RUNS/base/best.pt --max-tokens 50000000                                # stage 2
 python -m brain.evalmp --ckpt RUNS/base/best.pt --tokenizer DATA/tokenizer.json --evals EVALS
+python -m brain.evalhf --model BabyLM-community/babylm-baseline-100m-gpt2 --evals EVALS   # baseline, same rule
 python -m brain.sample --ckpt RUNS/base/best.pt --tokenizer DATA/tokenizer.json
-python -m brain.export_hf --ckpt RUNS/base/best.pt --tokenizer DATA/tokenizer.json --out EXPORT
+python -m brain.gguf_export --ckpt RUNS/base/best.pt --tokenizer DATA/tokenizer.json --out EXPORT/mv2-brain.gguf
+python -m brain.export_hf --ckpt RUNS/base/best.pt --tokenizer DATA/tokenizer.json --out EXPORT_HF
 python -m unittest discover -p "test_*.py"
 ```
 
 `scripts/blade_chain.sh` (WSL on the Blade) and `scripts/dell_e1.ps1` (Windows on the
-Dell) wrap these in detached, restartable runs that wait for verified data first.
+Dell) wrap these in detached, restartable runs. While they wait for data they call
+`brain.fetch`, which copies the dataset from Inspiron only after Inspiron's build has
+written `exit 0`, checks every sha256 against the manifest, and moves the files into
+place manifest-last.
 
 `brain.train` shares a GPU politely. It waits until `--min-free-gb` is free, stops
 cleanly after `--max-hours`, as soon as `--yield-file` exists, or when the card's free
@@ -91,4 +114,5 @@ same command continues from there.
 - GPT-BERT (Charpentier and Samuel 2024), the BabyLM 2024 winner, which mixes causal and masked training.
 - Looped and recurrent-depth transformers (Dehghani et al. 2019, Universal Transformers; Geiping et al. 2025).
 - Llama-style architecture (Touvron et al. 2023) and Karpathy's nanoGPT, which shows how small a from-scratch trainer can be.
+- llama.cpp and its GGUF format (ggml-org), whose rotary layout and q/k permutation `brain.gguf_export` follows.
 - Tool-use formats in which a model emits a query and a runtime returns the result (Toolformer, Schick et al. 2023), which the `<|lookup|>` protocol follows in a person-scale form.
