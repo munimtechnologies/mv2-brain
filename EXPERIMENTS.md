@@ -212,6 +212,67 @@ interval will be several points wide. Near-repeats of held-out conversations can
 remain in training. This measures a ranking between two given replies; it is not a
 gate, and it says nothing about facts.
 
+## PS1: the preference stage, learning from what he chose and what he rejected (frozen 2026-12-08 ~12:00Z, before any PS1 run, before any PS1 data build, before S1 is done and before J1 has scored anything)
+
+**Question.** If J1 shows that stage 2 alone does not put his judgment in the weights,
+does adding the rejected replies, through an odds-ratio loss, do? And does it cost
+his style or the brain's grammar?
+
+**Method** (`brain/orpo.py`, `configs/ps1-100m.json`, part of the frozen record).
+ORPO (Hong et al. 2024): for each pair, after the same context, the loss is the
+mean per-token negative log likelihood of the chosen reply plus lam times
+-log sigmoid(odds(chosen) - odds(rejected)), where odds(reply) = log(p / (1 - p)) and
+p is exp of the reply's mean log probability per token. No reference model.
+lam = 1.0, AdamW lr 3e-5 (30 warm-up steps, cosine to 10%), weight decay 0.01, one pair
+per micro-step and 32 pairs per optimizer step, 2 passes over the training pairs,
+starting from S2's `best.pt`. Both replies keep the stage-2 turn protocol, including the
+end-of-turn token.
+
+**Data and splits** (his conversations never leave the Blade; reports hold counts and
+scores only). Pairs come from `brain.prefeval.collect_pairs` over all records (the same
+pair rules as J1, exact repeats once). By the hash of the conversation: the 2% J1
+held-out split is never used in PS1 for anything, not for training, not for choosing a
+checkpoint; a second 2% of the rest (hash of "sel:" plus the digest, at most 400
+pairs) is a selection split that picks `best.pt` by chosen-over-rejected accuracy
+(ties by mean margin), evaluated every 100 steps and once before step 1; everything
+else trains. Near-repeats can still cross splits.
+
+**Measure.** The J1 evaluation (`brain.prefeval`, unchanged) on the J1 held-out pairs
+with three checkpoints: S1, S2 and PS1 (`s3`). Primary: accuracy by mean log probability
+per token. The report is `reports/j1-prefeval-ps1.json`. Style check: masked
+validation loss on his held-out turns (the stage-2 validation set) logged with each
+selection evaluation. Grammar check: BLiMP-fast macro of PS1's `best.pt`.
+
+**Predictions.**
+- Q1: PS1 beats S2 on J1's primary accuracy by at least 0.05, with the paired sign
+  test (PS1 against S2) giving p < 0.05.
+- Q2: PS1's J1 accuracy is at least 0.65.
+- Q3: PS1's accuracy is at least 0.05 above the better of the two length baselines.
+- Q4: style kept: PS1's masked validation loss on his held-out turns is at most 0.30
+  nats above S2's best.
+- Q5: grammar kept: PS1's BLiMP-fast macro is no more than 0.03 below S2's.
+
+**Decision rule.** If Q4 and Q5 hold, PS1's `best.pt` becomes the candidate for the
+gate (`mv2-brain-v0-pref`) in place of S2's; otherwise S2 stays the candidate and the
+next preference run uses a smaller lam or mixes stage-2 text back in. Either way the
+gate, not this entry, decides whether anything replaces his current brain. If Q1
+fails, the preference route at this scale is reported as a negative result for his
+judgment and the next step is more and cleaner pairs, not more passes.
+
+**What would not count.** A PS1 run started before J1 has scored S1 and S2 on
+`reports/j1-prefeval.json`; a changed split rule, lam, learning rate or pair
+definition after the first step; or a checkpoint chosen with the J1 held-out pairs.
+
+**Honest prior and limits.** ORPO reports that its odds-ratio term separates chosen
+from rejected clearly on held-out HH-RLHF pairs, so Q1 is more likely than not; but his
+rejected replies mostly come from his older brain and his chosen ones partly from a
+teacher, so the brain may learn who wrote a reply, not whether it is better. The
+per-origin accuracy, the length baselines and the novel subset in J1 are there to show
+that. Q2 is a guess (the held-out pair count is small, the interval several points
+wide). Q4 and Q5 are real risks: a loss that pushes rejected replies down can also
+push down fluent text. This measures a ranking between two given replies; it is not
+a gate and it says nothing about facts.
+
 ---
 
 ## Results
@@ -251,38 +312,44 @@ from 4.3728 (16.4M tokens) to 2.7354 (409.6M tokens), the latest being 2.7461,
   ended at 07:31:44Z the same morning with exit -1. Both had been started from
   agent threads, and neither log says what ended them. The chain was restarted on
   v0.1.3 (code 0d091ad) at 2026-12-08 01:02Z and resumed S1 from its last
-  checkpoint; the Blade's card showed 97% use and 6.95 GB in use at 02:31Z.
+  checkpoint; the Blade's card showed 97% use and 6.95 GB in use at 02:31Z, and 100%
+  busy with 6.0 GB in use at 11:34Z (the machine-load file; it does not say which
+  program holds the card).
 - No milestone file says whether the weights were mirrored to Inspiron (chain.log
   has no "mirrored to inspiron" line), so S1's checkpoints exist only on the Blade.
 
-### E1 (ungraded so far: one of three arms finished)
+### E1 (graded 2026-12-08, frozen rule applied as written)
 
-| Arm | Best val loss | BLiMP-fast | Supplement-fast | Hours | Peak GPU |
-|---|---|---|---|---|---|
-| A_flat6 (16.9M) | 3.6069 | 0.6672 | 0.6400 | 1.13 | 3.97 GB |
-| B_loop2x3 | running (see below) | | | | |
-| C_flat2 | not run | | | | |
+All three arms finished under the frozen budget (20,000,000 tokens, 2,441 steps) on
+the Dell's GTX 1050 in fp32. Arm A ran 2026-12-06 01:48-02:58Z; arms B and C ran
+2026-12-08 01:02-04:13Z after v0.1.3 fixed the memory wait. Source:
+`runs/e1/e1_results.json`.
 
-Arm A's validation loss fell at every evaluation (4.3073, 3.9957, 3.7933, 3.6651,
-3.6069 at steps 500 to 2,441) on the Dell's GTX 1050, 2026-12-06 01:48-02:58Z.
+| Arm | Parameters | Best val loss | BLiMP-fast | Supplement-fast | Hours | Peak GPU |
+|---|---|---|---|---|---|---|
+| A_flat6 | 16.9M | 3.6069 | 0.6672 | 0.640 | 1.13 | 3.97 GB |
+| B_loop2x3 | 9.8M | 3.6966 | 0.6497 | 0.608 | 2.40 | 3.88 GB |
+| C_flat2 | 9.8M | 3.7233 | 0.6409 | 0.600 | 0.74 | 2.84 GB |
 
-Arm B never started on 12-06. The arms run in one process, the room check asked the driver
-how much memory was free, and the driver counted arm A's leftover cache (this same
-process's) as used: 0.0 GB free, for four and a half hours, until the run was
-ended. This was a fault in `brain.train`'s waiting code, not in any arm. v0.1.3
-fixes it (the check hands the cache back and counts its own unused cache as room;
-`brain.experiment` also releases memory between arms). Nothing about the arms'
-training changed, arm A's finished result is kept, and E1 is graded when B and C
-finish under the frozen budget.
-
-Arm B started on v0.1.3 at 2026-12-08 01:02Z. Its evaluations so far, beside arm A
-at the same step (progress only, not the grade):
-
-| Step (tokens) | A_flat6 | B_loop2x3 | B - A |
-|---|---|---|---|
-| 500 (4.1M) | 4.3073 | 4.3456 | +0.038 |
-| 1,000 (8.2M) | 3.9957 | 4.0442 | +0.049 |
-| 1,500 (12.3M) | 3.7933 | 3.8595 | +0.066 |
+- **P1 holds:** 3.6069 < 3.6966 < 3.7233.
+- **P2 fails:** (C - B) / (C - A) = 0.0267 / 0.1164 = **0.229**, below 1/3. Looping
+  recovered about a quarter of the loss that two extra distinct layers' worth of
+  parameters give.
+- **Decision: flat only.** B is 0.0897 nats behind A, far outside the 0.02 rule. The
+  Blade's first full run stays flat (it already was: S1 is `base-100m`, flat).
+- Secondary, not graded: on BLiMP-fast the loop recovers (0.6497 - 0.6409) / (0.6672 -
+  0.6409) = 0.33 of the gap, on supplement-fast 0.20. These are 67 and 5 tasks of 200
+  pairs on one seed; differences of one or two points are within noise.
+- Looping did cost wall-clock here: B (the same layer count of compute as A) took 2.40 h
+  against A's 1.13 h on this card. We have not worked out why (arm B ran while the Dell
+  was also busy with other work, so part of it may be contention).
+- Progress table from the run, as recorded before the grade (A against B at equal steps):
+  step 500: 4.3073 vs 4.3456; 1,000: 3.9957 vs 4.0442; 1,500: 3.7933 vs 3.8595. The gap
+  grew, as it did to the end.
+- Limits: a 17M model for 20M tokens, one seed per arm, fp32 on a Pascal card. It says
+  looping is a parameter saver (B beats C at equal parameters by 0.027 nats), not a free
+  quality gain at equal compute, in this regime. It does not say what happens at 97.5M
+  parameters and 1.3B tokens.
 
 ### S2
 
@@ -291,3 +358,7 @@ at the same step (progress only, not the grade):
 ### J1
 
 (not run yet; runs on the Blade's CPU once S2 is done)
+
+### PS1
+
+(not run yet; the chain starts it after J1 has scored S1 and S2)

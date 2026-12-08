@@ -2,6 +2,35 @@
 
 Newest first. Each run of MV2's own-brain work reads this before doing anything.
 
+## 2026-12-08 (12Z): v0.1.5-0.1.6, E1 graded (flat wins), the preference stage PS1 is built and pre-registered
+
+- **E1 graded** (all three arms finished on the Dell at 04:13Z, frozen rule). Validation loss
+  A_flat6 3.6069 < B_loop2x3 3.6966 < C_flat2 3.7233, so P1 holds; looping recovered 0.229 of the
+  depth gain (P2 needed 1/3) and B is 0.0897 behind A (the rule needed 0.02). Decision: the Blade
+  stays flat. BLiMP-fast 0.667 / 0.650 / 0.641. Details and limits in EXPERIMENTS.md. This is an
+  engineering decision at a 17M, 20M-token scale, not a discovery.
+- **v0.1.4 reached GitHub** (commit c6e1f50: `brain.prefeval`, J1 pre-registered, the chain's
+  self-update). The 03Z hands report put the Blade chain on it, registered the `MV2-BrainChain`
+  scheduled task and restarted the chain; the Blade's card is 100% busy at 11:34Z (S1 or the
+  nightly own_cycle; the machine-load file does not say which).
+- **PS1 built** (v0.1.6): `brain/orpo.py`, `configs/ps1-100m.json`, `test_orpo.py`. After J1 has
+  scored S2, the chain trains a preference stage from S2's weights on his chosen AND rejected
+  replies (ORPO loss: chosen negative log likelihood plus -log sigmoid of the odds difference; no
+  reference model). Splits by conversation hash: stage 2's 2% held-out set is never touched (J1
+  scores it), another 2% picks the checkpoint, the rest trains. The chain then runs J1 with S1, S2
+  and PS1 side by side, writes PS1's GGUF (kept private), and finishes. PS1's five predictions
+  (accuracy gain over S2 with a sign test, absolute accuracy, length baseline, style loss, grammar)
+  were written down in EXPERIMENTS.md before any of it ran.
+- **Chain** (`scripts/blade_chain.sh`): `run_sessions` takes the trainer module from `TRAINER`
+  (default `brain.train`); step 9 is PS1. Reports still hold counts and scores only; PS1 weights,
+  GGUF and samples stay on the Blade.
+- **Not known yet:** S1's progress since 01:02Z today (the 03Z report copied files but the Dell
+  could not save them). The next hands report asks for the numbers only.
+- **Dell is free** after E1. Next small experiment: E2 (an optimizer comparison at 17M), to be
+  pre-registered before it runs.
+
+Next: S1's current milestone and chain.log; E2; when S1 is done, its four grades; then S2, J1, PS1.
+
 ## 2026-12-08 (03Z): v0.1.4, S1 is a third done, J1 pre-registered, the chain updates itself
 
 - **v0.1.3 reached the machines.** The Blade chain and the Dell's E1 runner were restarted on
