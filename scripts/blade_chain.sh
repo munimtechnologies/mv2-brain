@@ -4,10 +4,11 @@
 # MV2's brain on the Blade (WSL Ubuntu, as root): wait for the data, measure B1, train
 # S1 (configs/base-100m.json) in polite sessions until it is done, then let it talk,
 # write its GGUF, build the stage-2 set from his own turns, train S2 on it
-# (configs/stage2-100m.json) and run J1, the chosen-versus-rejected eval (brain.prefeval).
-# Every step is skipped when its output already exists, so starting the script again
-# always continues. Start it from Windows so the WSL VM stays up exactly as long as the
-# work runs, for example:
+# (configs/stage2-100m.json), run J1, the chosen-versus-rejected eval (brain.prefeval),
+# and then train the preference stage PS1 (configs/ps1-100m.json, brain.orpo) and score
+# it with the same J1 eval. Every step is skipped when its output already exists, so
+# starting the script again always continues. Start it from Windows so the WSL VM stays
+# up exactly as long as the work runs, for example:
 #   Start-Process -WindowStyle Hidden wsl.exe -ArgumentList '-d','Ubuntu','-u','root','--','bash','/root/mv2-brain/code/scripts/blade_chain.sh'
 # A Windows scheduled task may start it every hour: a second copy exits at once (lock).
 #
@@ -23,9 +24,10 @@
 # if its unit tests pass here, and then the chain restarts itself on it (AUTO_UPDATE=0
 # turns this off). A commit that fails its tests is remembered and never retried.
 # Privacy: his own conversations ($OWN_DATA), the stage-2 set built from them, the
-# stage-2 weights and anything they generate stay on this machine ($ROOT/data,
-# $ROOT/runs, $ROOT/gguf/s2, $ROOT/private). $ROOT/reports only ever gets counts,
-# losses and scores, plus samples of the stage-1 brain (trained on public text only).
+# stage-2 and preference-stage weights and anything they generate stay on this machine
+# ($ROOT/data, $ROOT/runs, $ROOT/gguf/s2, $ROOT/gguf/s3, $ROOT/private). $ROOT/reports
+# only ever gets counts, losses and scores, plus samples of the stage-1 brain (trained
+# on public text only).
 # While it waits for data it pulls the finished dataset from Inspiron itself
 # (brain.fetch: only after Inspiron's prep.done says "exit 0", sha256-checked).
 # Everything it writes stays under $ROOT. Progress: $ROOT/chain.log and $ROOT/reports/.
@@ -38,6 +40,8 @@ OWN_DATA=${OWN_DATA:-/root/mv2-own-model/data}
 DATA2=${DATA2:-$ROOT/data/mv2-dialog-v1}
 RUN2=${RUN2:-$ROOT/runs/stage2-100m-v1}
 CONFIG2=${CONFIG2:-configs/stage2-100m.json}
+RUN3=${RUN3:-$ROOT/runs/ps1-100m-v1}
+CONFIG3=${CONFIG3:-configs/ps1-100m.json}
 SESSION_HOURS=${SESSION_HOURS:-3}
 MAX_WALL_HOURS=${MAX_WALL_HOURS:-336}
 DATA_WAIT_HOURS=${DATA_WAIT_HOURS:-36}
@@ -144,13 +148,14 @@ if [ ! -f "$REPORTS/b1-summary.json" ]; then
   say "B1 done: $(tail -n 1 "$REPORTS/b1.log" | cut -c1-300)"
 fi
 
-# run_sessions LABEL TAG RUN_DIR CONFIG DATA_DIR [extra brain.train arguments...]
+# run_sessions LABEL TAG RUN_DIR CONFIG DATA_DIR [extra trainer arguments...]
 # Polite training sessions until RUN_DIR/summary.json says done (returns 0) or the
 # wall-time cap is reached (returns 1). TAG names the files it leaves in $REPORTS.
+# The trainer is brain.train unless TRAINER names another module (brain.orpo for PS1).
 run_sessions() {
   local label=$1 tag=$2 run=$3 config=$4 data=$5
   shift 5
-  local n=0 avail limit hours watcher rc
+  local n=0 avail limit hours watcher rc module=${TRAINER:-brain.train}
   while :; do
     if run_done "$run"; then say "$label done"; return 0; fi
     if [ $(( $(date +%s) - start )) -ge $((MAX_WALL_HOURS * 3600)) ]; then say "wall-time cap reached; stopping (resume by starting again)"; return 1; fi
@@ -169,17 +174,17 @@ run_sessions() {
     watcher=$!
     n=$((n + 1))
     say "$label session $n starting (up to $hours h)"
-    nice -n 10 "$PY" -m brain.train --config "$config" --data "$data" --out "$run" \
+    nice -n 10 "$PY" -m "$module" --config "$config" --data "$data" --out "$run" \
       --min-free-gb "$MIN_FREE_GB" --wait-hours 0.25 --max-hours "$hours" \
       --yield-file "$ROOT/YIELD" --yield-free-gb "$YIELD_FREE_GB" --evals-dir "$ROOT/evals" "$@" \
       > "$REPORTS/$tag-session-$n.log" 2>&1
     rc=$?
     kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
     cp "$run/summary.json" "$REPORTS/$tag-summary.json" 2>/dev/null
-    grep -E '"val_loss"|"summary"' "$run/log.jsonl" > "$REPORTS/$tag-progress.jsonl" 2>/dev/null
+    grep -E '"val_loss"|"sel_acc"|"summary"' "$run/log.jsonl" > "$REPORTS/$tag-progress.jsonl" 2>/dev/null
     say "$label session $n exit $rc: $(cut -c1-300 "$run/summary.json" 2>/dev/null | tr -d '\n ')"
     # Mirror stage-1 weights (public text only; not optimizer state) to Inspiron when it
-    # is reachable; never fatal. Stage-2 weights are never copied anywhere.
+    # is reachable; never fatal. Stage-2 and later weights are never copied anywhere.
     if [ "$tag" = "s1" ] && ssh -o BatchMode=yes -o ConnectTimeout=10 inspiron true 2>/dev/null; then
       ssh -o BatchMode=yes inspiron 'mkdir -p ~/mv2-brain/ckpt/base-100m-v1' 2>/dev/null
       scp -q -o BatchMode=yes "$run"/best.pt "$run"/ckpt-*M.pt "$run"/summary.json "$run"/log.jsonl \
@@ -260,6 +265,36 @@ if run_done "$RUN"; then
       rc=$?
       [ "$rc" -eq 0 ] && mv "$REPORTS/j1-prefeval.json.part" "$REPORTS/j1-prefeval.json"
       say "J1 exit $rc"
+    fi
+
+    # 9. PS1 (pre-registered in EXPERIMENTS.md): the preference stage, from S2's best weights,
+    # learning from his chosen AND rejected replies (brain.orpo). It starts only after J1 has
+    # been scored on S2, so J1's held-out pairs are measured before anything trains on the
+    # rest. The weights, GGUF and samples stay private; reports get counts and scores only.
+    if [ -d "$OWN_DATA" ] && [ -f "$DATA2/manifest.json" ] && [ -f "$REPORTS/j1-prefeval.json" ]; then
+      TRAINER=brain.orpo run_sessions PS1 ps1 "$RUN3" "$CONFIG3" "$DATA" \
+        --records "$OWN_DATA" --init-from "$RUN2/best.pt" --sft-data "$DATA2"
+      if run_done "$RUN3"; then
+        cp "$RUN3/minimal_pairs.json" "$REPORTS/ps1-minimal-pairs.json" 2>/dev/null
+        if [ ! -f "$REPORTS/j1-prefeval-ps1.json" ]; then
+          say "J1 on PS1 starting"
+          nice -n 10 "$PY" -m brain.prefeval "$OWN_DATA" --tokenizer "$DATA/tokenizer.json" \
+            --ckpt "s1=$RUN/best.pt" --ckpt "s2=$RUN2/best.pt" --ckpt "s3=$RUN3/best.pt" \
+            --device cpu --split val --val-frac 0.02 \
+            --out "$REPORTS/j1-prefeval-ps1.json.part" > "$ROOT/private/j1-ps1.log" 2> "$ROOT/private/j1-ps1.err"
+          rc=$?
+          [ "$rc" -eq 0 ] && mv "$REPORTS/j1-prefeval-ps1.json.part" "$REPORTS/j1-prefeval-ps1.json"
+          say "J1 on PS1 exit $rc"
+        fi
+        if [ ! -f "$ROOT/gguf/s3/done" ]; then
+          mkdir -p "$ROOT/gguf/s3" "$ROOT/private"
+          nice -n 10 "$PY" -m brain.gguf_export --ckpt "$RUN3/best.pt" --tokenizer "$DATA/tokenizer.json" \
+            --out "$ROOT/gguf/s3/mv2-brain-v0-pref.gguf" --name mv2-brain-v0-pref > "$ROOT/private/s3-gguf.log" 2>&1
+          rc=$?
+          [ "$rc" -eq 0 ] && date -u +%FT%TZ > "$ROOT/gguf/s3/done"
+          say "PS1 GGUF export exit $rc"
+        fi
+      fi
     fi
   fi
 fi

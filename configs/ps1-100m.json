@@ -1,0 +1,7 @@
+{
+ "note": "PS1 (EXPERIMENTS.md): the preference stage. Starts from S2's best.pt (--init-from) and trains with an ORPO-style loss on his chosen and rejected replies (brain.orpo). The model section must stay identical to configs/base-100m.json. One pair per micro-step, 32 pairs per optimizer step, 2 passes over the training pairs, a low learning rate; best.pt is the evaluation point with the highest chosen-over-rejected accuracy on the selection split (never the J1 held-out split).",
+ "model": {"vocab_size": 16384, "d_model": 768, "n_layer": 12, "n_head": 12, "n_loop": 1, "ctx": 1024},
+ "train": {"micro_pairs": 1, "accum": 32, "lr": 0.00003, "min_lr_ratio": 0.1, "warmup_steps": 30,
+           "weight_decay": 0.01, "lam": 1.0, "epochs": 2, "eval_every": 100, "sel_pairs": 400,
+           "sft_val_batches": 40, "log_every": 5, "ckpt_minutes": 10, "seed": 1337}
+}
