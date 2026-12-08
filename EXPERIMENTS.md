@@ -273,6 +273,74 @@ wide). Q4 and Q5 are real risks: a loss that pushes rejected replies down can al
 push down fluent text. This measures a ranking between two given replies; it is not
 a gate and it says nothing about facts.
 
+## E2: Muon vs AdamW, on fresh data and on repeated data (frozen 2026-12-08 ~15:30Z, before any E2 arm or any Muon code has run)
+
+**Question.** A 100M-word brain reads its corpus about ten times (S1's budget is 1.3B
+tokens over 160M). Does the Muon optimizer beat AdamW for MV2's small brain, and does its
+advantage grow or shrink when the same data is seen again and again? The first part
+decides the optimizer of the next full Blade run. The second is the part we did not find
+measured: published Muon comparisons hold the data fixed or train once over fresh data.
+
+**Machine.** The Dell's GTX 1050 (4 GB, fp32), arms one after another, same seed.
+
+**Model and budget.** E1's arm A unchanged (`configs/e1-flat6.json`: 6 x 384, 16.9M
+parameters, context 256), 20,000,000 training tokens per arm (2,441 steps of 32 x 256),
+lr 1e-3 with 100 warm-up steps and cosine decay to 1e-4, weight decay 0.1, clip 1.0,
+seed 1337. The same validation windows as E1 (40 fixed batches of 32 x 256 from the
+held-out split).
+
+**Arms** (`brain/experiment.py` e2, `configs/e2-*.json`):
+
+| Arm | Optimizer | Training data |
+|---|---|---|
+| A_adamw_fresh | AdamW (0.9, 0.95) | all of `babylm26-strict-v1` train (159.6M tokens; 20M drawn, so mostly unseen) |
+| B_muon_fresh | Muon + AdamW | as A |
+| C_adamw_rep | AdamW | a fixed 2,097,152-token slice: 32 chunks of 65,536 tokens evenly spaced across train.bin (about 9.5 passes) |
+| D_muon_rep | Muon + AdamW | the same slice as C |
+
+Muon (`brain/muon.py`, part of the frozen record): the 42 weight matrices inside the six
+blocks get Nesterov momentum 0.95, five quintic Newton-Schulz steps (Keller Jordan's
+coefficients 3.4445, -4.7750, 2.0315, in fp32) and Moonshot's scaling 0.2 x
+sqrt(max(rows, cols)), so the same learning rate, schedule and decoupled weight decay as
+AdamW apply. The tied embedding/output matrix and the norms stay on AdamW. No learning
+rate is tuned for either optimizer: both use E1's settings. Arm A is E1's arm A_flat6
+run again on the new code; its result is also a reproducibility check against 3.6069 (not
+a prediction).
+
+**Primary measure.** Best validation loss (nats per token). Secondary: BLiMP-fast and
+supplement-fast macro accuracy of each arm's best checkpoint; median logged training
+speed (tokens per second).
+
+**Predictions** (the grade function `grade_e2` is part of the frozen record).
+- P1: Muon beats AdamW on fresh data by at least 0.03 nats: A - B >= 0.03.
+- P2: Muon's advantage is larger on repeated data than on fresh data: (C - D) > (A - B).
+- P3: Muon does not cost grammar: BLiMP-fast of B >= BLiMP-fast of A - 0.01.
+- P4 (does the repeated condition bite at all): C - A >= 0.05.
+
+**Decision rule.** The next full Blade run (after S1, a new stage-1 brain) uses Muon if P1
+and P3 hold and Muon's time per token on this card (median speed of A over median
+speed of B) is at most 1.25; otherwise AdamW. S1 itself is not changed. P2 does not decide
+anything; it is the open question.
+
+**What would not count.** An arm that stops early or sees a different token budget; any
+change to the learning rate, schedule, data slice or Muon settings after an arm starts; a
+smoke run with `--max-tokens` (it is written as ungraded by the code).
+
+**Honest prior.** Muon lowering validation loss on fresh data is the published
+expectation (Liu et al. 2025, arXiv 2502.16982, report about 2x compute efficiency at
+compute-optimal scale; Essential AI, arXiv 2505.02222, 10-15% fewer tokens), and at BabyLM
+scale BLaLM (arXiv 2511.05560) saw perplexity fall clearly with Muon (11.21 to 7.95) but
+downstream scores move within error, and Brasoveanu (BabyLM 2026, aclanthology
+2026.babylm-main.21) used Muon over 10 epochs and was ahead of AdamW on BLiMP (79.81 vs
+78.08) with other changes alongside. A 2026 optimisation-workshop comparison (arXiv
+2610.21555) found AdamW ahead on small language tasks. So P1 is more likely than not but
+not safe with untuned, borrowed learning rates; P3 is likely; P2 is a coin flip in either
+direction (a stronger optimizer may also memorise a small slice faster); P4 is very likely.
+One seed, 17M parameters, 20M tokens: a difference under about 0.02 nats is within what a
+second seed could move. The 2M-token slice is 32 chunks of a corpus stored in source order,
+so it covers every source but not evenly by sentence; windows that cross a chunk join are a
+negligible share (32 joins in 2M tokens).
+
 ---
 
 ## Results
@@ -283,6 +351,25 @@ a gate and it says nothing about facts.
 about **14.9k tokens per second**, peak **3.37 GB**. Files: the Blade's
 `reports/b1-summary.json`.
 
+### S1's reference, re-scored (measured 2026-12-08, Dell CPU, code 028796b)
+
+As S1's frozen text allows, the organisers' baseline was scored by our own rule on the
+same fast sets (`brain.evalhf`, the same rule as `brain.evalmp`: start token plus
+sentence, summed log probability, good beats bad), on the Dell's CPU in about 15 minutes
+(transformers 5.27.0).
+
+| Model | Parameters | BLiMP-fast (67 tasks) | Supplement-fast (5 tasks) |
+|---|---|---|---|
+| BabyLM-community/babylm-baseline-100m-gpt2, published (full filtered sets) | 98.4M | 0.7488 | 0.6332 |
+| the same model, scored by us on the 2026 fast sets | 98,425,344 | **0.7509** | **0.616** |
+
+So **S1's P3 reference is 0.7509** (the re-scored number replaces the published 0.749, as
+written in the frozen text). P1 (>= 0.72) and P2 (>= 0.58) are absolute and unchanged.
+Lowest baseline tasks, for later comparison: wh_vs_that_with_gap_long_distance 0.17,
+sentential_negation_npi_scope 0.27, principle_A_reconstruction 0.285,
+matrix_question_npi_licensor_present 0.29. Source: `runs/baseline-gpt2.json` on the Dell
+(copied by the hands thread).
+
 ### S1 (in progress; milestones are progress, not the grade)
 
 | When (UTC) | Session | Tokens seen | Best validation loss |
@@ -292,6 +379,7 @@ about **14.9k tokens per second**, peak **3.37 GB**. Files: the Blade's
 | 2026-12-06 00:56 | 4 (1.78 h, gave the card back) | 215.0M | 2.8528 |
 | 2026-12-06 04:33 | 8 (1.90 h, gave the card back) | 298.2M | 2.7921 |
 | 2026-12-06 07:31 | 9 (2.87 h, stopped before the quiet window) | 425.3M | 2.7354 |
+| 2026-12-08 ~12:15 | after the 01:02Z restart; paused in the 08-13Z quiet window | step 10,141 = 664.6M | not collected |
 
 Validation loss at every 250-step evaluation (16.4M tokens apart) fell at each one
 from 4.3728 (16.4M tokens) to 2.7354 (409.6M tokens), the latest being 2.7461,
@@ -315,8 +403,12 @@ from 4.3728 (16.4M tokens) to 2.7354 (409.6M tokens), the latest being 2.7461,
   checkpoint; the Blade's card showed 97% use and 6.95 GB in use at 02:31Z, and 100%
   busy with 6.0 GB in use at 11:34Z (the machine-load file; it does not say which
   program holds the card).
-- No milestone file says whether the weights were mirrored to Inspiron (chain.log
-  has no "mirrored to inspiron" line), so S1's checkpoints exist only on the Blade.
+- From 01:02Z to the quiet window the chain added about 239M tokens (step 6,489 to
+  10,141), so S1 is about 51% done; about 635M tokens (roughly 15 GPU-hours at 11.5k
+  tokens per second) remain.
+- A copy of S1's `best.pt` (390,190,819 bytes) and `summary.json` is on Inspiron
+  (`~/mv2-brain/ckpt/base-100m-v1`), copied with Windows' ssh/scp; from WSL, ssh to
+  Inspiron fails host-key verification, so the chain's own mirror step cannot run yet.
 
 ### E1 (graded 2026-12-08, frozen rule applied as written)
 
@@ -350,6 +442,10 @@ the Dell's GTX 1050 in fp32. Arm A ran 2026-12-06 01:48-02:58Z; arms B and C ran
   looping is a parameter saver (B beats C at equal parameters by 0.027 nats), not a free
   quality gain at equal compute, in this regime. It does not say what happens at 97.5M
   parameters and 1.3B tokens.
+
+### E2
+
+(pre-registered 2026-12-08; not run yet. `scripts/dell_e2.ps1` runs it on the Dell.)
 
 ### S2
 

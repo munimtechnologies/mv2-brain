@@ -2,6 +2,42 @@
 
 Newest first. Each run of MV2's own-brain work reads this before doing anything.
 
+## 2026-12-08 (15Z): v0.1.7-0.1.8, S1's reference re-scored, S1 about half done, E2 (Muon vs AdamW on fresh and repeated data) built and pre-registered
+
+- **v0.1.5 and v0.1.6 reached GitHub** (commits 028796b and 7c06a8b, both passed their tests).
+  The preference stage (`brain.orpo`) is now in the code the Blade chain will pick up by itself.
+- **S1's reference is measured.** The BabyLM organisers' GPT-2 baseline scored by our own rule
+  on the 2026 fast sets: BLiMP-fast **0.7509**, supplement-fast **0.616** (published on the full
+  sets: 74.88 and 63.32). As the frozen S1 text says, 0.7509 is now P3's bar. It ran on the Dell's
+  CPU in about 15 minutes.
+- **S1 is about half done.** A hands report at about 12:15Z found it paused in the 08-13Z quiet
+  window at step 10,141 (664.6M of 1,300M tokens). Since the 01:02Z restart it added about 239M
+  tokens. About 635M tokens (roughly 15 GPU-hours) remain, so it should finish around 12-09 or
+  12-10. The validation loss at that step was not collected.
+- **Inspiron holds a copy of S1's best weights** (390 MB), copied through Windows' ssh. From WSL,
+  ssh to Inspiron fails host-key verification, so the chain's own mirror step cannot run until
+  the host key is trusted there.
+- **E2 built and pre-registered** (EXPERIMENTS.md, frozen before any of it ran). Four 17M arms on
+  the Dell's GTX 1050: AdamW and Muon, each on fresh data and on a fixed 2M-token slice seen about
+  9.5 times. It decides the optimizer for the next full brain, and asks something we did not find
+  measured: whether Muon's advantage grows or shrinks when the same data is read again and again,
+  which is how a 100M-word brain learns.
+  - `brain/muon.py`: Muon (Nesterov momentum, five Newton-Schulz steps in fp32, Moonshot's RMS-
+    matched scaling) for the block matrices, AdamW for the embedding and norms, in one torch
+    optimizer, so resume, GradScaler and the learning-rate loop work unchanged.
+  - `brain.train`: `--optimizer muon` (default stays adamw; a run cannot resume with the other one,
+    and S1's existing checkpoints resume as AdamW) and `--train-subset-tokens` (evenly spaced
+    chunks, because train.bin is in source order).
+  - `brain.experiment e2` with its grade function, four `configs/e2-*.json`, and
+    `scripts/dell_e2.ps1` (detached, restartable, copies small result files back).
+  - `test_muon.py`: Newton-Schulz output near-orthogonal; the AdamW path matches torch's AdamW;
+    one Muon step equals its formula; parameter split; optimizer state round trip; the subset; a
+    tiny Muon training run, its resume and the refusal to switch optimizer; the E2 grade.
+- Smoke runs with `--max-tokens` are now written as ungraded by `brain.experiment`.
+
+Next: E2's grade when the Dell finishes (about 5 hours of card time); S1's validation loss at its
+latest step; when S1 is done, its four grades against 0.7509; then S2, J1, PS1.
+
 ## 2026-12-08 (12Z): v0.1.5-0.1.6, E1 graded (flat wins), the preference stage PS1 is built and pre-registered
 
 - **E1 graded** (all three arms finished on the Dell at 04:13Z, frozen rule). Validation loss
