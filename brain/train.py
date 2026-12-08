@@ -23,6 +23,12 @@ same process waited on its own cache, and a growing cache could look like a neig
 --init-from CKPT starts a fresh run from another run's weights (stage 2 on stage 1).
 --epochs N sets the budget as N passes over DATA when --max-tokens is not given.
 --eval-at-start 1 scores the starting weights on the validation windows before step 1.
+--optimizer muon (v0.1.8) uses Muon for the blocks' weight matrices and AdamW for the
+rest (brain/muon.py); the default stays adamw. A run cannot resume with the other one.
+--train-subset-tokens N (v0.1.8) trains on only about N tokens of train.bin, taken as
+evenly spaced chunks of --subset-chunk tokens across the whole file (the file is in
+source order, so a prefix would be one source), to study repeated data. Validation
+is unchanged.
 """
 from __future__ import annotations
 
@@ -47,8 +53,10 @@ DEFAULTS = {
     "wait_hours": 0.0, "yield_file": "", "seed": 1337, "device": "auto",
     "dtype": "auto", "milestones_m": "", "evals_dir": "", "threads": 0,
     "grad_ckpt": 0, "yield_free_gb": 0.0, "init_from": "", "epochs": 0.0,
-    "eval_at_start": 0,
+    "eval_at_start": 0, "optimizer": "adamw", "muon_momentum": 0.95,
+    "train_subset_tokens": 0, "subset_chunk": 65536,
 }
+OPTIMIZERS = ("adamw", "muon")
 
 
 def parse(argv=None):
@@ -96,6 +104,17 @@ def lr_at(step: int, total: int, o: dict) -> float:
     p = min(1.0, (step - o["warmup_steps"]) / max(1, total - o["warmup_steps"]))
     floor = o["lr"] * o["min_lr_ratio"]
     return floor + 0.5 * (o["lr"] - floor) * (1 + math.cos(math.pi * p))
+
+
+def subset_tokens(data, n_tokens: int, chunk: int = 65536):
+    """About n_tokens of `data` as evenly spaced chunks (in memory); all of it if n_tokens covers it."""
+    n_tokens = int(n_tokens)
+    if n_tokens <= 0 or n_tokens >= len(data):
+        return data
+    chunk = max(1, min(int(chunk), n_tokens))
+    n_chunks = max(1, n_tokens // chunk)
+    stride = len(data) // n_chunks
+    return np.concatenate([np.asarray(data[i * stride:i * stride + chunk]) for i in range(n_chunks)])
 
 
 def make_batch(data: np.ndarray, starts, block: int, mask: np.ndarray | None = None):
@@ -193,6 +212,24 @@ def load_mask(path: Path, n: int):
     return m
 
 
+def make_optimizer(model, o: dict):
+    name = str(o["optimizer"]).lower()
+    if name not in OPTIMIZERS:
+        raise SystemExit(f"--optimizer must be one of {OPTIMIZERS}, not {o['optimizer']!r}")
+    if name == "muon":
+        from .muon import build_optimizer
+        return build_optimizer(model, lr=o["lr"], weight_decay=o["weight_decay"], betas=(0.9, o["beta2"]),
+                               momentum=float(o["muon_momentum"]))
+    decay = [p for p in model.parameters() if p.dim() >= 2]
+    no_decay = [p for p in model.parameters() if p.dim() < 2]
+    groups = [{"params": decay, "weight_decay": o["weight_decay"]}, {"params": no_decay, "weight_decay": 0.0}]
+    device_is_cuda = next(model.parameters()).is_cuda
+    try:
+        return torch.optim.AdamW(groups, lr=o["lr"], betas=(0.9, o["beta2"]), eps=1e-8, fused=device_is_cuda)
+    except (TypeError, RuntimeError):
+        return torch.optim.AdamW(groups, lr=o["lr"], betas=(0.9, o["beta2"]), eps=1e-8)
+
+
 def main(argv=None) -> dict:
     a, cfg, o = parse(argv)
     out = Path(a.out).expanduser()
@@ -226,6 +263,10 @@ def main(argv=None) -> dict:
     val = np.memmap(data_dir / "val.bin", dtype=np.uint16, mode="r")
     train_mask = load_mask(data_dir / "train.mask", len(train))
     val_mask = load_mask(data_dir / "val.mask", len(val))
+    if int(o["train_subset_tokens"]):
+        train = subset_tokens(train, int(o["train_subset_tokens"]), int(o["subset_chunk"]))
+        if train_mask is not None:
+            train_mask = subset_tokens(train_mask, int(o["train_subset_tokens"]), int(o["subset_chunk"]))
     block = int(o["block"] or cfg.ctx)
     if block > cfg.ctx:
         raise SystemExit("block cannot exceed the model's ctx")
@@ -254,14 +295,7 @@ def main(argv=None) -> dict:
         scaler = torch.amp.GradScaler("cuda", enabled=(dtype == "float16"))
     except (AttributeError, TypeError):  # torch < 2.3
         scaler = torch.cuda.amp.GradScaler(enabled=(dtype == "float16"))
-    decay = [p for p in model.parameters() if p.dim() >= 2]
-    no_decay = [p for p in model.parameters() if p.dim() < 2]
-    groups = [{"params": decay, "weight_decay": o["weight_decay"]}, {"params": no_decay, "weight_decay": 0.0}]
-    try:
-        opt = torch.optim.AdamW(groups, lr=o["lr"], betas=(0.9, o["beta2"]), eps=1e-8,
-                                fused=(device == "cuda"))
-    except (TypeError, RuntimeError):
-        opt = torch.optim.AdamW(groups, lr=o["lr"], betas=(0.9, o["beta2"]), eps=1e-8)
+    opt = make_optimizer(model, o)
 
     gen = torch.Generator().manual_seed(o["seed"])
     step, tokens, best = 0, 0, float("inf")
@@ -271,6 +305,9 @@ def main(argv=None) -> dict:
         blob = torch.load(last_path, map_location="cpu", weights_only=False)
         if blob["config"] != cfg.to_dict():
             raise SystemExit("last.pt was trained with a different model config; use --fresh or a new --out")
+        was = str((blob.get("opts") or {}).get("optimizer", "adamw")).lower()
+        if was != str(o["optimizer"]).lower():
+            raise SystemExit(f"last.pt was trained with {was}, not {o['optimizer']}; use --fresh or a new --out")
         model.load_state_dict(blob["model"])
         opt.load_state_dict(blob["opt"])
         if blob.get("scaler"):
@@ -291,6 +328,7 @@ def main(argv=None) -> dict:
     log({"start": True, "params": n_params, "device": device, "dtype": dtype, "block": block,
          "tokens_per_step": tokens_per_step, "total_steps": total_steps, "config": cfg.to_dict(),
          "grad_ckpt": model.grad_ckpt, "masked": train_mask is not None,
+         "optimizer": str(o["optimizer"]).lower(),
          "train_tokens_available": int(len(train)), "gpu": torch.cuda.get_device_name() if device == "cuda" else ""})
 
     def state(kind: str = "full") -> dict:
@@ -374,7 +412,8 @@ def main(argv=None) -> dict:
     save(last_path, state())
     extra = {"step": step, "total_steps": total_steps, "tokens": tokens, "params": n_params,
              "best_val_loss": None if best == float("inf") else round(best, 4), "device": device,
-             "dtype": dtype, "session_hours": round((time.time() - session_start) / 3600, 3), **yield_info}
+             "dtype": dtype, "optimizer": str(o["optimizer"]).lower(), "train_tokens_available": int(len(train)),
+             "session_hours": round((time.time() - session_start) / 3600, 3), **yield_info}
     if start_val is not None:
         extra["val_loss_at_start"] = start_val
     if device == "cuda":

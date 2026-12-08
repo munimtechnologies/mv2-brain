@@ -19,9 +19,10 @@ own machines and never enter this repository.
 ## Where it stands
 
 See [PROGRESS.md](PROGRESS.md) for the dated log and [EXPERIMENTS.md](EXPERIMENTS.md)
-for pre-registered experiments (E1 looped vs flat depth, graded: flat wins; B1 Blade
-throughput; S1 the first full brain, training; S2 his own turns; J1 chosen versus
-rejected; PS1 the preference stage). The current brain stays
+for pre-registered experiments (E1 looped vs flat depth, graded: flat wins; E2 Muon vs
+AdamW on fresh and repeated data, pre-registered; B1 Blade throughput; S1 the first full
+brain, training, about half done; S2 his own turns; J1 chosen versus rejected; PS1 the
+preference stage). The current brain stays
 until a new one honestly wins MV2's own gate (`own_gate`) and his self-evaluation. No
 trained weights are published yet.
 
@@ -33,9 +34,10 @@ trained weights are published yet.
 | Data | BabyLM 2026 Strict: 100M words of mostly spoken and child-directed English (CHILDES, BNC spoken, Switchboard, subtitles, Simple Wikipedia, children's books), detoxified | Close to what a person hears and reads growing up, not web-scale facts |
 | Layout | Decoder-only, RMSNorm, rotary positions, SwiGLU, no biases, tied embeddings, Hugging Face Llama names | Exports to `LlamaForCausalLM` or straight to GGUF, then Ollama, so own_gate can test it like any other model |
 | Depth | Optional recurrent depth (`n_loop`): the same blocks applied several times | More thinking per parameter. Unrolls to a plain Llama at export. E1 found that at 17M parameters and 20M tokens it recovers about a quarter of what distinct layers give, so the full runs are flat |
+| Optimizer | AdamW by default; `--optimizer muon` (`brain/muon.py`) gives the blocks' weight matrices Muon with Moonshot's RMS-matched scaling and keeps AdamW for the embedding and norms | E2 decides which one the next full run uses, on fresh data and on data repeated about ten times, the way a 100M-word brain sees its corpus |
 | Tokenizer | Byte-level BPE, 16,384 entries, with reserved `<|user|> <|mv2|> <|memory|> <|lookup|> <|result|>` tokens | Later stages (his conversations, memory and look-up) need no new vocabulary |
 | Memory | Activation checkpointing (`--grad-ckpt 1`), micro-batch 2 x 1024 | The Blade's card has about 4.4 GiB free while his live brain runs |
-| Eval | BabyLM 2026 fast BLiMP (67 tasks) and supplement (5 tasks) minimal pairs, plus held-out loss; the organisers' GPT-2 baseline scored by the same rule (`brain.evalhf`); his chosen-versus-rejected replies (`brain.prefeval`) | Standard, cheap and comparable with published BabyLM baselines; J1 asks whether his judgment, not just his wording, is in the weights |
+| Eval | BabyLM 2026 fast BLiMP (67 tasks) and supplement (5 tasks) minimal pairs, plus held-out loss; the organisers' GPT-2 baseline scored by the same rule (`brain.evalhf`: BLiMP-fast 0.7509, supplement-fast 0.616); his chosen-versus-rejected replies (`brain.prefeval`) | Standard, cheap and comparable with published BabyLM baselines; J1 asks whether his judgment, not just his wording, is in the weights |
 
 ### Stage 2 turn protocol (`brain/dialog.py`)
 
@@ -109,8 +111,11 @@ pip install -r requirements.txt            # torch (CUDA build on GPU machines),
 python -m brain.prep --out DATA            # CPU: download, clean, split, tokenizer, uint16 token files
 python -m brain.fetch --dest DATA          # pull a finished, sha256-checked dataset from the builder (ssh alias inspiron)
 python -m brain.experiment e1 --data DATA --out RUNS/e1 --evals EVALS --device cuda   # Dell GTX 1050
+python -m brain.experiment e2 --data DATA --out RUNS/e2 --evals EVALS --device cuda   # Dell GTX 1050
 python -m brain.train --config configs/base-100m.json --data DATA --out RUNS/base \
     --min-free-gb 4 --wait-hours 1 --max-hours 3 --yield-free-gb 0.4 --evals-dir EVALS   # Blade RTX 3070
+python -m brain.train ... --optimizer muon                                # Muon for the block matrices
+python -m brain.train ... --train-subset-tokens 2097152                   # a fixed, evenly spread slice of the data
 python -m brain.dialog inspect PRIVATE_DIR                         # counts only
 python -m brain.dialog build PRIVATE_DIR --tokenizer DATA/tokenizer.json --out DATA2
 python -m brain.train --config configs/stage2-100m.json --data DATA2 --out RUNS/stage2 \
@@ -127,8 +132,9 @@ python -m brain.export_hf --ckpt RUNS/base/best.pt --tokenizer DATA/tokenizer.js
 python -m unittest discover -p "test_*.py"
 ```
 
-`scripts/blade_chain.sh` (WSL on the Blade) and `scripts/dell_e1.ps1` (Windows on the
-Dell) wrap these in detached, restartable runs. While they wait for data they call
+`scripts/blade_chain.sh` (WSL on the Blade), `scripts/dell_e1.ps1` and
+`scripts/dell_e2.ps1` (Windows on the Dell) wrap these in detached, restartable runs.
+While they wait for data they call
 `brain.fetch`, which copies the dataset from Inspiron only after Inspiron's build has
 written `exit 0`, checks every sha256 against the manifest, and moves the files into
 place manifest-last. Between sessions the Blade chain fetches `origin/main`, runs the
@@ -142,9 +148,10 @@ same command continues from there. `brain.orpo` takes the same sharing flags.
 
 ## Prior work this builds on
 
-- BabyLM Challenge (Warstadt et al. 2023; Hu et al. 2024; the 2025 findings; 2026 call, arXiv:2602.20092) for the data, the eval and the size class. The organisers' Strict GPT-2 baseline (BabyLM-community/babylm-baseline-100m-gpt2: BLiMP 74.88, supplement 63.32, 10 epochs) is S1's reference.
+- BabyLM Challenge (Warstadt et al. 2023; Hu et al. 2024; the 2025 findings; 2026 call, arXiv:2602.20092) for the data, the eval and the size class. The organisers' Strict GPT-2 baseline (BabyLM-community/babylm-baseline-100m-gpt2: BLiMP 74.88, supplement 63.32, 10 epochs) is S1's reference; scored by our own rule on the 2026 fast sets it gets 0.7509 and 0.616.
 - GPT-BERT (Charpentier and Samuel 2024), the BabyLM 2024 winner, which mixes causal and masked training.
 - Looped and recurrent-depth transformers (Dehghani et al. 2019, Universal Transformers; Geiping et al. 2025).
+- Muon (Keller Jordan 2024; Liu et al. 2025, "Muon is Scalable for LLM Training", arXiv:2502.16982, whose RMS-matched scaling `brain.muon` uses) and its BabyLM uses (BLaLM, arXiv:2511.05560; Brasoveanu, BabyLM 2026, aclanthology 2026.babylm-main.21).
 - Llama-style architecture (Touvron et al. 2023) and Karpathy's nanoGPT, which shows how small a from-scratch trainer can be.
 - llama.cpp and its GGUF format (ggml-org), whose rotary layout and q/k permutation `brain.gguf_export` follows.
 - Tool-use formats in which a model emits a query and a runtime returns the result (Toolformer, Schick et al. 2023), which the `<|lookup|>` protocol follows in a person-scale form.

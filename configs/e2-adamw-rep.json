@@ -1,0 +1,8 @@
+{
+ "note": "E2 arm C: AdamW, 20M tokens drawn from a fixed 2,097,152-token subset (32 evenly spaced chunks of 65,536; about 9.5 passes). Pre-registered 2026-12-08, see EXPERIMENTS.md.",
+ "model": {"vocab_size": 16384, "d_model": 384, "n_layer": 6, "n_head": 6, "n_loop": 1, "ctx": 256},
+ "train": {"batch_size": 32, "block": 256, "accum": 1, "lr": 0.001, "min_lr_ratio": 0.1, "warmup_steps": 100,
+           "max_tokens": 20000000, "eval_every": 500, "eval_batches": 40, "log_every": 50,
+           "ckpt_minutes": 10, "seed": 1337, "optimizer": "adamw",
+           "train_subset_tokens": 2097152, "subset_chunk": 65536}
+}
