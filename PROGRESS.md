@@ -2,6 +2,44 @@
 
 Newest first. Each run of MV2's own-brain work reads this before doing anything.
 
+## 2026-12-08 (03Z): v0.1.4, S1 is a third done, J1 pre-registered, the chain updates itself
+
+- **v0.1.3 reached the machines.** The Blade chain and the Dell's E1 runner were restarted on
+  commit 0d091ad at 01:02Z, after their GitHub gate (configs/stage2-100m.json) passed.
+- **S1 got further than the last entry knew.** The newest files show 425.3M of 1,300M tokens
+  (step 6,489 of 19,836) by 2026-12-06 07:31Z, best validation loss 2.7354, and the loss fell at
+  every one of 25 evaluations from 4.3728. Four sessions gave the card back early with "0.0 GB
+  free" and two found 3.78 of 4.0 GB, all on v0.1.2's room check, which v0.1.3 fixed.
+- **Then both runs stopped.** After session 9 ended at 07:31:25Z on
+  12-06, the chain wrote nothing more and was gone when the quiet window closed; the Dell's E1
+  runner ended with exit -1 at 07:31:44Z. Both had been started from agent threads; no log we
+  could read names the cause (a Blade process list shows Windows Search starting at
+  "2026-12-06T07:33:52", which may point to a restart there, time zone unconfirmed). The 1.7
+  days in between were lost. Fix: the chain is now started by a Windows scheduled task at logon
+  and every hour (filed this run; a second copy exits on the lock), so whatever ends it, it is
+  back within an hour while someone is signed in.
+- **Now:** S1 resumed from its checkpoint at 01:02Z; the Blade's card showed 97% use at 02:31Z.
+  About 875M tokens (about 21 GPU-hours) remain, so S1 should finish around 12-09 or 12-10.
+  E1 arm B is running on the Dell: 3.8595 at step 1,500, 0.04 to 0.07 nats behind arm A at the
+  same steps so far (progress, not the grade).
+- **J1 pre-registered** (EXPERIMENTS.md) before any stage-2 data exists: on held-out
+  conversations, does S2 prefer the reply he chose over the one he rejected, more often than
+  S1? Four predictions, with length baselines and a "novel" subset that a memorised stock
+  answer cannot pass. The honest prior is a coin flip: ORPO found fine-tuning on chosen replies
+  alone raises rejected ones too.
+- **v0.1.4 code.**
+  - `brain/prefeval.py`: the J1 eval (counts and scores only), with 9 tests in
+    `test_prefeval.py` (traced by hand; the publish runs them first).
+  - `scripts/blade_chain.sh`: runs J1 on the CPU after S2. Between sessions it fetches
+    `origin/main`, runs the unit tests on a newer commit and restarts itself on it only if they
+    pass (a failing commit is remembered and skipped), so new code reaches the Blade without
+    a hands restart. It is safe to start every hour.
+- **Sealed jobs** (GGUF parity smoke v4, GPT-2 baseline re-score v2) are still queued: every
+  machine is short of free RAM. They stay queued; nothing is re-filed for a wait.
+
+Next: read E1's grade (B and C finish on the Dell by themselves), S1's milestones and, when it is
+done, its scores and samples; S2's four numbers; then J1.
+
 ## 2026-12-08: v0.1.3, first real numbers, a trainer fault found and fixed, the chain now goes on to stage 2
 
 - **Gap.** Six runs between 12-05 evening and 12-07 produced nothing (the agent service they

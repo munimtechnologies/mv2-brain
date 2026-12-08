@@ -20,8 +20,9 @@ own machines and never enter this repository.
 
 See [PROGRESS.md](PROGRESS.md) for the dated log and [EXPERIMENTS.md](EXPERIMENTS.md)
 for pre-registered experiments (E1 looped vs flat depth, B1 Blade throughput, S1 the
-first full brain). The current brain stays until a new one honestly wins MV2's own
-gate (`own_gate`) and his self-evaluation. No trained weights are published yet.
+first full brain, S2 his own turns, J1 chosen versus rejected). The current brain stays
+until a new one honestly wins MV2's own gate (`own_gate`) and his self-evaluation. No
+trained weights are published yet.
 
 ## Design
 
@@ -33,7 +34,7 @@ gate (`own_gate`) and his self-evaluation. No trained weights are published yet.
 | Depth | Optional recurrent depth (`n_loop`): the same blocks applied several times | More thinking per parameter. Unrolls to a plain Llama at export. E1 tests whether it pays at this scale |
 | Tokenizer | Byte-level BPE, 16,384 entries, with reserved `<|user|> <|mv2|> <|memory|> <|lookup|> <|result|>` tokens | Later stages (his conversations, memory and look-up) need no new vocabulary |
 | Memory | Activation checkpointing (`--grad-ckpt 1`), micro-batch 2 x 1024 | The Blade's card has about 4.4 GiB free while his live brain runs |
-| Eval | BabyLM 2026 fast BLiMP (67 tasks) and supplement (5 tasks) minimal pairs, plus held-out loss; the organisers' GPT-2 baseline scored by the same rule (`brain.evalhf`) | Standard, cheap and comparable with published BabyLM baselines |
+| Eval | BabyLM 2026 fast BLiMP (67 tasks) and supplement (5 tasks) minimal pairs, plus held-out loss; the organisers' GPT-2 baseline scored by the same rule (`brain.evalhf`); his chosen-versus-rejected replies (`brain.prefeval`) | Standard, cheap and comparable with published BabyLM baselines; J1 asks whether his judgment, not just his wording, is in the weights |
 
 ### Stage 2 turn protocol (`brain/dialog.py`)
 
@@ -59,6 +60,16 @@ turn, the rejected one is kept for a later preference stage) and practice proble
 are dropped, and the train/validation split is decided by each conversation's content
 hash, so a repeat can never sit on both sides.
 
+### His judgment: chosen versus rejected (`brain/prefeval.py`)
+
+For his held-out preference records (the same split as stage 2, so the brain never
+trained on them), `brain.prefeval` scores the reply he chose and the reply he
+rejected after the same context and counts how often the chosen one gets the higher
+mean log probability per token. It reports length baselines (shorter wins, longer
+wins), accuracy per origin label, a "novel" subset whose chosen reply never appears
+as a chosen reply in training, and a paired sign test between checkpoints. Its output
+is counts and scores only.
+
 ### Exporting for the gate (`brain/gguf_export.py`)
 
 `python -m brain.gguf_export --ckpt RUN/best.pt --tokenizer DATA/tokenizer.json --out X.gguf`
@@ -73,8 +84,9 @@ adjacent-pair rotary layout (a unit test checks the attention scores are identic
 
 1. **Stage 1, language (now):** pretrain from scratch on the BabyLM corpus. Datasets are built on Inspiron/Tango CPUs, tiny experiments run on the Dell's GTX 1050, and the full run (S1) uses the Blade's RTX 3070 beside the live brain, yielding the card to the nightly own_cycle.
 2. **Stage 2, himself:** continue from S1 (`--init-from`) on MV2's own conversations, kept on his machines (`brain.dialog`, masked loss), plus dialogues written and graded by his Claude teacher pool. A GPT-BERT-style mixed causal/masked objective is a candidate.
-3. **Stage 3, knowing like a person:** train the `<|memory|>` / `<|lookup|>` protocol against his real memory index, and teach the brain to say it does not know instead of storing facts.
-4. **Gate:** export to GGUF, load into Ollama and run own_gate against `mv2-own`. It replaces the Qwen-based brain only if it honestly wins.
+3. **Preference stage, his judgment:** learn from his chosen and rejected replies together (an ORPO- or DPO-style loss), measured by J1.
+4. **Stage 3, knowing like a person:** train the `<|memory|>` / `<|lookup|>` protocol against his real memory index, and teach the brain to say it does not know instead of storing facts.
+5. **Gate:** export to GGUF, load into Ollama and run own_gate against `mv2-own`. It replaces the Qwen-based brain only if it honestly wins.
 
 ## Use
 
@@ -87,8 +99,10 @@ python -m brain.train --config configs/base-100m.json --data DATA --out RUNS/bas
     --min-free-gb 4 --wait-hours 1 --max-hours 3 --yield-free-gb 0.4 --evals-dir EVALS   # Blade RTX 3070
 python -m brain.dialog inspect PRIVATE_DIR                         # counts only
 python -m brain.dialog build PRIVATE_DIR --tokenizer DATA/tokenizer.json --out DATA2
-python -m brain.train --config configs/base-100m.json --data DATA2 --out RUNS/stage2 \
-    --init-from RUNS/base/best.pt --max-tokens 50000000                                # stage 2
+python -m brain.train --config configs/stage2-100m.json --data DATA2 --out RUNS/stage2 \
+    --init-from RUNS/base/best.pt                                                       # stage 2
+python -m brain.prefeval PRIVATE_DIR --tokenizer DATA/tokenizer.json \
+    --ckpt s1=RUNS/base/best.pt --ckpt s2=RUNS/stage2/best.pt --out J1.json             # counts and scores only
 python -m brain.evalmp --ckpt RUNS/base/best.pt --tokenizer DATA/tokenizer.json --evals EVALS
 python -m brain.evalhf --model BabyLM-community/babylm-baseline-100m-gpt2 --evals EVALS   # baseline, same rule
 python -m brain.sample --ckpt RUNS/base/best.pt --tokenizer DATA/tokenizer.json
@@ -101,7 +115,9 @@ python -m unittest discover -p "test_*.py"
 Dell) wrap these in detached, restartable runs. While they wait for data they call
 `brain.fetch`, which copies the dataset from Inspiron only after Inspiron's build has
 written `exit 0`, checks every sha256 against the manifest, and moves the files into
-place manifest-last.
+place manifest-last. Between sessions the Blade chain fetches `origin/main`, runs the
+unit tests on any newer commit and restarts itself on it only if they pass
+(`AUTO_UPDATE=0` turns this off).
 
 `brain.train` shares a GPU politely. It waits until `--min-free-gb` is free, stops
 cleanly after `--max-hours`, as soon as `--yield-file` exists, or when the card's free
@@ -116,3 +132,4 @@ same command continues from there.
 - Llama-style architecture (Touvron et al. 2023) and Karpathy's nanoGPT, which shows how small a from-scratch trainer can be.
 - llama.cpp and its GGUF format (ggml-org), whose rotary layout and q/k permutation `brain.gguf_export` follows.
 - Tool-use formats in which a model emits a query and a runtime returns the result (Toolformer, Schick et al. 2023), which the `<|lookup|>` protocol follows in a person-scale form.
+- ORPO (Hong et al. 2024, arXiv:2403.07691), which showed that fine-tuning on chosen replies alone also raises the likelihood of rejected ones; J1 tests whether that holds for a person's own preferences, and the preference stage follows its and DPO's (Rafailov et al. 2023) losses.

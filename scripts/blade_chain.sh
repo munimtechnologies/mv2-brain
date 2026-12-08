@@ -3,11 +3,13 @@
 #
 # MV2's brain on the Blade (WSL Ubuntu, as root): wait for the data, measure B1, train
 # S1 (configs/base-100m.json) in polite sessions until it is done, then let it talk,
-# write its GGUF, build the stage-2 set from his own turns and train S2 on it
-# (configs/stage2-100m.json). Every step is skipped when its output already exists, so
-# starting the script again always continues. Start it from Windows so the WSL VM stays
-# up exactly as long as the work runs, for example:
+# write its GGUF, build the stage-2 set from his own turns, train S2 on it
+# (configs/stage2-100m.json) and run J1, the chosen-versus-rejected eval (brain.prefeval).
+# Every step is skipped when its output already exists, so starting the script again
+# always continues. Start it from Windows so the WSL VM stays up exactly as long as the
+# work runs, for example:
 #   Start-Process -WindowStyle Hidden wsl.exe -ArgumentList '-d','Ubuntu','-u','root','--','bash','/root/mv2-brain/code/scripts/blade_chain.sh'
+# A Windows scheduled task may start it every hour: a second copy exits at once (lock).
 #
 # Sharing rules it keeps:
 # - it never stops, unloads or slows anything else; it only uses free VRAM (--min-free-gb);
@@ -17,6 +19,9 @@
 # - a YIELD file somebody else wrote (anything not starting with "own_cycle ") is
 #   respected for up to 6 hours instead of being removed;
 # - one session at a time; a lock file stops a second copy.
+# Code updates: between sessions it fetches origin/main; a newer commit is taken only
+# if its unit tests pass here, and then the chain restarts itself on it (AUTO_UPDATE=0
+# turns this off). A commit that fails its tests is remembered and never retried.
 # Privacy: his own conversations ($OWN_DATA), the stage-2 set built from them, the
 # stage-2 weights and anything they generate stay on this machine ($ROOT/data,
 # $ROOT/runs, $ROOT/gguf/s2, $ROOT/private). $ROOT/reports only ever gets counts,
@@ -38,6 +43,7 @@ MAX_WALL_HOURS=${MAX_WALL_HOURS:-336}
 DATA_WAIT_HOURS=${DATA_WAIT_HOURS:-36}
 MIN_FREE_GB=${MIN_FREE_GB:-4.0}
 YIELD_FREE_GB=${YIELD_FREE_GB:-0.4}
+AUTO_UPDATE=${AUTO_UPDATE:-1}
 PY=$ROOT/venv/bin/python
 LOG=$ROOT/chain.log
 REPORTS=$ROOT/reports
@@ -73,7 +79,31 @@ minutes_before_quiet() {
 }
 cd "$ROOT/code" || { say "no code at $ROOT/code"; exit 2; }
 start=$(date +%s)
-say "blade_chain started (code $(git -C "$ROOT/code" rev-parse --short HEAD 2>/dev/null))"
+CODE_HASH=$(git -C "$ROOT/code" rev-parse HEAD 2>/dev/null)
+say "blade_chain started (code ${CODE_HASH:0:7})"
+
+# Called only between steps (no trainer running): move to a newer, tested commit and
+# restart on it. Never fatal; on any doubt it stays on the code it has.
+maybe_update() {
+  [ "$AUTO_UPDATE" = 1 ] || return 0
+  local new
+  timeout 120 git -C "$ROOT/code" fetch -q origin main 2>/dev/null || return 0
+  new=$(git -C "$ROOT/code" rev-parse FETCH_HEAD 2>/dev/null) || return 0
+  [ -n "$new" ] && [ "$new" != "$CODE_HASH" ] || return 0
+  grep -qx "$new" "$ROOT/bad-commits" 2>/dev/null && return 0
+  git -C "$ROOT/code" cat-file -e "$new:scripts/blade_chain.sh" 2>/dev/null || return 0
+  git -C "$ROOT/code" reset -q --hard "$new" || return 0
+  sed -i 's/\r$//' "$ROOT/code"/scripts/*.sh
+  if ! nice -n 10 timeout 1800 "$PY" -m unittest discover -p 'test_*.py' > "$REPORTS/update-tests.log" 2>&1; then
+    echo "$new" >> "$ROOT/bad-commits"
+    git -C "$ROOT/code" reset -q --hard "$CODE_HASH"
+    sed -i 's/\r$//' "$ROOT/code"/scripts/*.sh
+    say "code ${new:0:7} failed its tests here; staying on ${CODE_HASH:0:7} ($(tail -n 1 "$REPORTS/update-tests.log" | cut -c1-120))"
+    return 0
+  fi
+  say "code updated to ${new:0:7} (tests pass here); restarting the chain on it"
+  exec bash "$ROOT/code/scripts/blade_chain.sh"
+}
 
 # 1. Data gate: all four files, and train/val sha256 equal to the manifest.
 data_ok() {
@@ -129,7 +159,8 @@ run_sessions() {
     avail=$(minutes_before_quiet)
     limit=$(( SESSION_HOURS * 60 ))
     [ "$avail" -lt "$limit" ] && limit=$avail
-    if [ "$limit" -lt 20 ]; then sleep 600; continue; fi
+    if [ "$limit" -lt 20 ]; then maybe_update; sleep 600; continue; fi
+    maybe_update
     hours=$(awk -v m="$limit" 'BEGIN { printf "%.2f", m / 60 }')
     rm -f "$ROOT/YIELD"
     ( while sleep 20; do
@@ -162,6 +193,7 @@ run_sessions() {
 run_sessions S1 s1 "$RUN" "$CONFIG" "$DATA"
 
 if run_done "$RUN"; then
+  maybe_update
   # 4. S1 is done: scores, a few samples (CPU) and its GGUF. Each once.
   cp "$RUN/minimal_pairs.json" "$REPORTS/s1-minimal-pairs.json" 2>/dev/null
   if [ ! -f "$REPORTS/s1-samples.json" ]; then
@@ -215,6 +247,19 @@ if run_done "$RUN"; then
         --prompt '<|user|>do you remember what we decided yesterday?<|mv2|>' \
         > "$ROOT/private/s2-sample.log" 2>&1
       say "S2 samples exit $? (kept private)"
+    fi
+    # 8. J1 (pre-registered in EXPERIMENTS.md): does S2 prefer the replies he chose over
+    # the ones he rejected, on held-out conversations, more often than S1? CPU only.
+    # The report holds counts and scores only; stderr stays private.
+    if [ -d "$OWN_DATA" ] && [ ! -f "$REPORTS/j1-prefeval.json" ]; then
+      mkdir -p "$ROOT/private"
+      say "J1 starting"
+      nice -n 10 "$PY" -m brain.prefeval "$OWN_DATA" --tokenizer "$DATA/tokenizer.json" \
+        --ckpt "s1=$RUN/best.pt" --ckpt "s2=$RUN2/best.pt" --device cpu --split val --val-frac 0.02 \
+        --out "$REPORTS/j1-prefeval.json.part" > "$ROOT/private/j1.log" 2> "$ROOT/private/j1.err"
+      rc=$?
+      [ "$rc" -eq 0 ] && mv "$REPORTS/j1-prefeval.json.part" "$REPORTS/j1-prefeval.json"
+      say "J1 exit $rc"
     fi
   fi
 fi

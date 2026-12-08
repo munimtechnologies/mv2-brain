@@ -154,6 +154,64 @@ a guess: nobody has measured this corpus with this tokenizer. A low loss on his
 turns is not the same as talking like him, and says nothing about facts; that is
 what the gate and stage 3 (memory and look-up) are for.
 
+## J1: is his judgment in the weights? Chosen versus rejected on held-out conversations (frozen 2026-12-08 ~03:00Z, before any stage-2 data was built or any pair was scored)
+
+**Question.** Stage 2 trains only on the replies MV2 chose; it never sees the ones
+he rejected. Does that alone teach the brain to prefer what he would choose? A
+person's judgment shows in which of two replies they would give. If S2 ranks his
+chosen reply above his rejected one on conversations it never trained on, clearly
+more often than S1 (which has read no word of his), some of his judgment is in the
+weights. If not, a preference stage that also learns from the rejected replies is
+needed before the brain can be his.
+
+**Data.** His own-model preference records that have a rejected reply (74,193 of
+101,490 by the 2026-12-05 count, many of them repeats). A pair is used only when its
+chosen conversation falls in stage 2's held-out 2% (same digest and rule as
+`brain.dialog build`, so S2 never trained on its chosen reply). Exact repeats of a
+(conversation, rejected reply) pair count once. Everything stays on the Blade; the
+report holds counts and scores only (`reports/j1-prefeval.json`).
+
+**Measure** (`brain/prefeval.py`, part of the frozen record). For each pair, the
+log probability of each reply (its tokens plus the end-of-turn token) after the
+same context in the stage-2 turn protocol. **Primary:** accuracy, the share of pairs
+where the chosen reply has the higher mean log probability per token. Secondary:
+the same with total log probability; accuracy per origin label; and accuracy on the
+"novel" subset, pairs whose chosen reply text never appears as a chosen reply in a
+training-split conversation (so a memorised stock answer cannot score). Baselines
+without any model: how often the shorter reply, and how often the longer reply, is
+the chosen one. S1 = `runs/base-100m-v1/best.pt`, S2 = `runs/stage2-100m-v1/best.pt`.
+
+**Predictions.**
+- P1: S2's accuracy is at least 0.60.
+- P2: S2 beats S1 by at least 0.05 in accuracy, and the paired sign test over pairs
+  that only one of them gets right gives p < 0.05.
+- P3: on the novel subset, S2 beats S1 by at least 0.03 (ungraded if the subset has
+  fewer than 50 pairs).
+- P4: S2's accuracy is at least 0.05 above the better of the two length baselines.
+
+**Decision rule.** J1 is the baseline for the preference stage either way. If P2
+fails, the next stage after S2 is a preference stage that trains on chosen and
+rejected together (an ORPO- or DPO-style loss on the training-split pairs, to be
+pre-registered on its own) before any gate attempt counts as his judgment. If P1, P2
+and P4 hold, the preference stage is still built, and J1 measures how much it adds.
+
+**What would not count.** Scoring S2 before its `summary.json` says `done`, a
+changed split rule or val fraction, or pairs from the training split are reported
+as ungraded.
+
+**Honest prior and limits.** ORPO (Hong et al., 2024, arXiv 2403.07691) found that
+supervised fine-tuning on chosen replies alone raised the likelihood of the
+rejected replies about as much as the chosen ones (OPT-350M on HH-RLHF), so P2 is
+close to a coin flip. On the other side, his chosen and rejected replies often come
+from different writers (about a tenth of chosen replies were teacher-written or
+edited, and most rejected replies were produced by his older brain), so S2 may learn
+a style difference rather than judgment; the per-origin breakdown and the length
+baselines are there to show that. The held-out set is small (2% of roughly 24,000
+distinct conversations, of which only some have a rejected reply), so the 95%
+interval will be several points wide. Near-repeats of held-out conversations can
+remain in training. This measures a ranking between two given replies; it is not a
+gate, and it says nothing about facts.
+
 ---
 
 ## Results
@@ -170,33 +228,45 @@ about **14.9k tokens per second**, peak **3.37 GB**. Files: the Blade's
 |---|---|---|---|
 | 2026-12-05 22:43 | 2 (3.0 h) | 124.3M of 1,300M | 3.0161 |
 | 2026-12-05 23:03 | 3 (0.24 h, gave the card back) | 134.3M | 2.9744 |
+| 2026-12-06 00:56 | 4 (1.78 h, gave the card back) | 215.0M | 2.8528 |
+| 2026-12-06 04:33 | 8 (1.90 h, gave the card back) | 298.2M | 2.7921 |
+| 2026-12-06 07:31 | 9 (2.87 h, stopped before the quiet window) | 425.3M | 2.7354 |
+
+Validation loss at every 250-step evaluation (16.4M tokens apart) fell at each one
+from 4.3728 (16.4M tokens) to 2.7354 (409.6M tokens), the latest being 2.7461,
+2.7413, 2.7354 (`reports/s1-progress.jsonl` on the Blade, copied 2026-12-08).
 
 - Real speed over a full session, with evaluations and checkpoints, was about
   11.5k tokens per second (124,321,792 tokens in 3.002 h). At that speed the 1.3B
   budget is about 31 GPU-hours, not the 12 first planned.
 - Session 1 died after three minutes with exit 135 (a bus error) before its first
   checkpoint; session 2 started from step 0 and ran clean.
-- Session 3 stopped after 14 minutes because the card showed no free memory. From
-  v0.1.3 the trainer first hands back its own cache and looks again before it
-  gives the card up, so a growing cache of its own can no longer look like a
-  neighbour in need.
-- The chain had a 48-hour wall-time cap counted from its start (2026-12-05
-  18:12Z), so it stopped starting sessions on the evening of 2026-12-07; v0.1.3
-  raises the cap to 14 days. Later milestones are not collected yet, and whether
-  the run finished inside the cap is not known at the time of writing.
+- Sessions 3, 4, 6 and 8 gave the card back early with "0.0 GB free" (v0.1.2's
+  room check, which counted the trainer's own cache as used), and sessions 5 and 7
+  found only 3.78 GB free of the 4.0 asked for. From v0.1.3 the trainer first hands
+  back its own cache and looks again before it gives the card up.
+- After session 9 ended at 07:31Z on 2026-12-06 (it stops before the 08-13Z quiet
+  window), the chain wrote nothing more: it was no longer running when the window
+  closed, although its 48-hour cap had a day and a half left. The Dell's E1 runner
+  ended at 07:31:44Z the same morning with exit -1. Both had been started from
+  agent threads, and neither log says what ended them. The chain was restarted on
+  v0.1.3 (code 0d091ad) at 2026-12-08 01:02Z and resumed S1 from its last
+  checkpoint; the Blade's card showed 97% use and 6.95 GB in use at 02:31Z.
+- No milestone file says whether the weights were mirrored to Inspiron (chain.log
+  has no "mirrored to inspiron" line), so S1's checkpoints exist only on the Blade.
 
 ### E1 (ungraded so far: one of three arms finished)
 
 | Arm | Best val loss | BLiMP-fast | Supplement-fast | Hours | Peak GPU |
 |---|---|---|---|---|---|
 | A_flat6 (16.9M) | 3.6069 | 0.6672 | 0.6400 | 1.13 | 3.97 GB |
-| B_loop2x3 | not run | | | | |
+| B_loop2x3 | running (see below) | | | | |
 | C_flat2 | not run | | | | |
 
 Arm A's validation loss fell at every evaluation (4.3073, 3.9957, 3.7933, 3.6651,
 3.6069 at steps 500 to 2,441) on the Dell's GTX 1050, 2026-12-06 01:48-02:58Z.
 
-Arm B never started. The arms run in one process, the room check asked the driver
+Arm B never started on 12-06. The arms run in one process, the room check asked the driver
 how much memory was free, and the driver counted arm A's leftover cache (this same
 process's) as used: 0.0 GB free, for four and a half hours, until the run was
 ended. This was a fault in `brain.train`'s waiting code, not in any arm. v0.1.3
@@ -205,6 +275,19 @@ fixes it (the check hands the cache back and counts its own unused cache as room
 training changed, arm A's finished result is kept, and E1 is graded when B and C
 finish under the frozen budget.
 
+Arm B started on v0.1.3 at 2026-12-08 01:02Z. Its evaluations so far, beside arm A
+at the same step (progress only, not the grade):
+
+| Step (tokens) | A_flat6 | B_loop2x3 | B - A |
+|---|---|---|---|
+| 500 (4.1M) | 4.3073 | 4.3456 | +0.038 |
+| 1,000 (8.2M) | 3.9957 | 4.0442 | +0.049 |
+| 1,500 (12.3M) | 3.7933 | 3.8595 | +0.066 |
+
 ### S2
 
 (not run yet; waits for S1 to finish)
+
+### J1
+
+(not run yet; runs on the Blade's CPU once S2 is done)
