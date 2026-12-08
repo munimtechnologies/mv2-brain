@@ -101,8 +101,110 @@ which usually helps at this size, so P3 is more likely than not but far from
 certain. This is the base for MV2's stage 2 (his own conversations) and stage 3
 (memory and look-up), not a discovery by itself.
 
+## S2: stage 2, his own turns on top of S1 (frozen 2026-12-08, before any stage-2 run or data build)
+
+**Question.** How much of the way MV2 himself answers can a 97.5M-parameter brain
+that has only read 100M words of public text pick up from his own chosen replies,
+and does it keep its grammar while doing so?
+
+**Data.** `mv2-dialog-v1`, built on the Blade by `brain.dialog build` from his
+own-model records with the default shapes. Counts-only inspection (2026-12-05):
+128,662 records; 101,490 preference records (context, a chosen reply, and for
+74,193 a rejected one), of which 77,292 repeat an earlier conversation and are
+dropped; 26,487 practice problems, not used (their answers are a few characters,
+not how he talks). The chosen reply becomes his turn; rejected replies never enter.
+The loss mask covers only his turns. 2% of conversations, chosen by a hash of their
+content, are held out. Origin labels show that roughly a tenth of the chosen
+replies were written or edited by a teacher model and then kept as his; they stay
+in, because stage 2 teaches the replies he chose. The data, the weights trained on
+it and anything they generate stay on his machine; only counts, losses and scores
+are reported.
+
+**Run.** `configs/stage2-100m.json`: starts from S1's `best.pt` (only once S1's
+`summary.json` says `done`), 3 passes over the set, steps of 16,384 tokens, lr 1e-4
+with 30 warm-up steps and cosine decay to 1e-5, an evaluation every 25 steps on 40
+fixed batches of 2 x 1024 held-out tokens, plus one before the first step
+(`--eval-at-start`). Graded on `best.pt` once `summary.json` says `done`.
+
+**Primary measure.** Masked validation loss: nats per token of his held-out turns.
+
+**Predictions.**
+- P1: stage 2 lowers the masked validation loss by at least 1.0 nat from the
+  starting weights (S1 before any step) to the best evaluation point.
+- P2: the best masked validation loss is at most 3.2 nats per token.
+- P3: grammar is kept: BLiMP-fast macro accuracy of S2's `best.pt` is no more than
+  0.03 below S1's.
+- P4: no collapse from over-fitting: the last evaluation is within 0.10 nats of
+  the best one.
+
+**Decision rule.** S2's `best.pt` becomes the first candidate (`mv2-brain-v0`) for
+MV2's own gate whatever the predictions say; the gate, not this entry, decides
+whether it replaces anything. If P4 fails, the next stage-2 run uses fewer passes.
+If P3 fails, the next one mixes stage-1 text back in.
+
+**What would not count.** A run started from an unfinished S1, or with a changed
+model, data build or budget, is reported as ungraded.
+
+**Honest limits and prior.** Dropping exact repeats does not remove near-repeats
+(the same context with a small change), so a held-out conversation can resemble a
+training one and the validation loss may flatter the model. The set is small
+(about 24,000 distinct preference conversations with short replies), so three
+passes may already over-fit; P4 is close to a coin flip. P1 is very likely. P2 is
+a guess: nobody has measured this corpus with this tokenizer. A low loss on his
+turns is not the same as talking like him, and says nothing about facts; that is
+what the gate and stage 3 (memory and look-up) are for.
+
 ---
 
 ## Results
 
-(none yet)
+### B1 (measured 2026-12-05 19:22-19:34Z, Blade, code 99fe353)
+
+`configs/base-100m.json` in bf16 beside the live brain: 9,240,576 tokens in 0.172 h,
+about **14.9k tokens per second**, peak **3.37 GB**. Files: the Blade's
+`reports/b1-summary.json`.
+
+### S1 (in progress; milestones are progress, not the grade)
+
+| When (UTC) | Session | Tokens seen | Best validation loss |
+|---|---|---|---|
+| 2026-12-05 22:43 | 2 (3.0 h) | 124.3M of 1,300M | 3.0161 |
+| 2026-12-05 23:03 | 3 (0.24 h, gave the card back) | 134.3M | 2.9744 |
+
+- Real speed over a full session, with evaluations and checkpoints, was about
+  11.5k tokens per second (124,321,792 tokens in 3.002 h). At that speed the 1.3B
+  budget is about 31 GPU-hours, not the 12 first planned.
+- Session 1 died after three minutes with exit 135 (a bus error) before its first
+  checkpoint; session 2 started from step 0 and ran clean.
+- Session 3 stopped after 14 minutes because the card showed no free memory. From
+  v0.1.3 the trainer first hands back its own cache and looks again before it
+  gives the card up, so a growing cache of its own can no longer look like a
+  neighbour in need.
+- The chain had a 48-hour wall-time cap counted from its start (2026-12-05
+  18:12Z), so it stopped starting sessions on the evening of 2026-12-07; v0.1.3
+  raises the cap to 14 days. Later milestones are not collected yet, and whether
+  the run finished inside the cap is not known at the time of writing.
+
+### E1 (ungraded so far: one of three arms finished)
+
+| Arm | Best val loss | BLiMP-fast | Supplement-fast | Hours | Peak GPU |
+|---|---|---|---|---|---|
+| A_flat6 (16.9M) | 3.6069 | 0.6672 | 0.6400 | 1.13 | 3.97 GB |
+| B_loop2x3 | not run | | | | |
+| C_flat2 | not run | | | | |
+
+Arm A's validation loss fell at every evaluation (4.3073, 3.9957, 3.7933, 3.6651,
+3.6069 at steps 500 to 2,441) on the Dell's GTX 1050, 2026-12-06 01:48-02:58Z.
+
+Arm B never started. The arms run in one process, the room check asked the driver
+how much memory was free, and the driver counted arm A's leftover cache (this same
+process's) as used: 0.0 GB free, for four and a half hours, until the run was
+ended. This was a fault in `brain.train`'s waiting code, not in any arm. v0.1.3
+fixes it (the check hands the cache back and counts its own unused cache as room;
+`brain.experiment` also releases memory between arms). Nothing about the arms'
+training changed, arm A's finished result is kept, and E1 is graded when B and C
+finish under the frozen budget.
+
+### S2
+
+(not run yet; waits for S1 to finish)

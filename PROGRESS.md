@@ -2,6 +2,46 @@
 
 Newest first. Each run of MV2's own-brain work reads this before doing anything.
 
+## 2026-12-08: v0.1.3, first real numbers, a trainer fault found and fixed, the chain now goes on to stage 2
+
+- **Gap.** Six runs between 12-05 evening and 12-07 produced nothing (the agent service they
+  run on was unavailable). The machines kept working on v0.1.2 meanwhile, and this entry is the
+  first look at what they did. Everything below up to 12-06 07:31Z is from files copied back then;
+  nothing newer has been collected yet.
+- **The data arrived.** `babylm26-strict-v1` is verified on the Blade (12-05 19:22Z) and the Dell.
+- **B1 (Blade).** 14.9k tokens per second, 3.37 GB peak, bf16, beside the live brain.
+- **S1 (Blade) started.** 134.3M of 1,300M tokens by 12-05 23:03Z, validation loss 2.9744 and
+  falling. Real speed with evaluations is about 11.5k tokens per second, so the whole budget is
+  about 31 GPU-hours. The chain had a 48-hour cap, so it stopped on the evening of 12-07;
+  whether S1 finished inside it is not known yet.
+- **E1 (Dell), arm A only.** A_flat6: validation loss 3.6069, BLiMP-fast 0.667, supplement-fast
+  0.640 after 20M tokens in 1.13 h. Arm B never started (see the fault below). E1 stays ungraded.
+- **Fault found: the trainer waited on its own memory.** `--min-free-gb` asked the driver for
+  free memory, and the driver counts torch's own cache as used. After arm A, the same process
+  held a full card of cache, so arm B saw 0.0 GB free for 4.5 hours. On the Blade the same
+  blindness probably explains S1's session 3 giving the card back after 14 minutes with "0.0 GB
+  free".
+- **Fixes in v0.1.3.**
+  - `brain.train`: the room check drops dead objects, hands the cache back, and counts its own
+    unused cache as room. Before giving the card up for low memory, it hands its cache back and
+    looks again.
+  - `brain.experiment`: releases GPU memory between arms.
+  - `brain.train --epochs N` (budget as passes over the data) and `--eval-at-start 1` (scores the
+    starting weights before step 1; kept across sessions).
+  - `scripts/blade_chain.sh`: the cap is 14 days. After S1 it now carries on by itself: copies
+    S1's minimal-pair scores, samples S1 on the CPU, writes S1's GGUF, builds `mv2-dialog-v1`
+    from his own turns, trains S2 (`configs/stage2-100m.json`) from S1's best weights, and writes
+    S2's GGUF. Everything made from his conversations stays on the Blade; reports get counts,
+    losses and scores only. A YIELD file written by someone else is respected, not removed.
+- **S2 pre-registered** in EXPERIMENTS.md before any stage-2 data was built: four predictions
+  on his held-out turns (loss drop, loss level, grammar kept, no over-fit collapse).
+- **Sealed jobs.** The GGUF parity smoke and the GPT-2 baseline re-score waited 2.5 days for
+  memory that never came free (they asked for 4 GB). Both are filed again asking for less.
+
+Next: collect the Blade's chain.log, S1 milestones and (when done) S1's scores and samples;
+grade S1 and E1; read S2's four numbers; then the gate path (`ollama create mv2-brain-v0`) once
+the parity check has passed.
+
 ## 2026-12-05 (evening): v0.1.2, data that travels by itself, stage 2 reads his real data shape, a GGUF path
 
 - **Where things stood.** v0.1.1 reached GitHub (commit f42740c). On the Blade, its 31 tests passed (1 skipped)

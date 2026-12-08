@@ -9,6 +9,7 @@ command resumes after an interruption. Writes <out>/e1_results.json.
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import time
 from pathlib import Path
@@ -44,6 +45,21 @@ def grade_e1(arms: dict) -> dict:
             "decision_for_blade_second_arm": loop_choice}
 
 
+def release_gpu() -> None:
+    """Give the finished arm's GPU memory back before the next arm asks for room.
+
+    The arms run in one process, and torch keeps a finished arm's memory in its cache;
+    on 2026-12-06 arm B waited hours for room that arm A's cache was holding.
+    """
+    gc.collect()
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:  # noqa: BLE001 - never let cleanup stop the experiment
+        pass
+
+
 def main(argv=None) -> dict:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("name", choices=sorted(EXPERIMENTS))
@@ -76,6 +92,7 @@ def main(argv=None) -> dict:
         t0 = time.time()
         results[arm] = train.main(args)
         results[arm]["wall_hours"] = round((time.time() - t0) / 3600, 3)
+        release_gpu()
         if results[arm].get("status") != "done":
             break
     grade = grade_e1(results) if a.name == "e1" else {}

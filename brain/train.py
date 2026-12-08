@@ -16,12 +16,18 @@ own_cycle): --min-free-gb waits for room before touching the GPU (up to
 next step whenever that file exists, and --yield-free-gb stops when the card's free
 memory falls below that many GB (someone else needs it). Every stop writes last.pt
 first, and running the same command again continues where it stopped.
+Memory this process's own allocator holds but is not using never counts against it:
+the room check hands that cache back first (v0.1.3; before that a second run in the
+same process waited on its own cache, and a growing cache could look like a neighbour).
 --grad-ckpt 1 trades about 30% speed for much less activation memory.
 --init-from CKPT starts a fresh run from another run's weights (stage 2 on stage 1).
+--epochs N sets the budget as N passes over DATA when --max-tokens is not given.
+--eval-at-start 1 scores the starting weights on the validation windows before step 1.
 """
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import math
 import os
@@ -40,7 +46,8 @@ DEFAULTS = {
     "log_every": 20, "ckpt_minutes": 30.0, "max_hours": 0.0, "min_free_gb": 0.0,
     "wait_hours": 0.0, "yield_file": "", "seed": 1337, "device": "auto",
     "dtype": "auto", "milestones_m": "", "evals_dir": "", "threads": 0,
-    "grad_ckpt": 0, "yield_free_gb": 0.0, "init_from": "",
+    "grad_ckpt": 0, "yield_free_gb": 0.0, "init_from": "", "epochs": 0.0,
+    "eval_at_start": 0,
 }
 
 
@@ -145,18 +152,36 @@ def save(path: Path, blob: dict) -> None:
     os.replace(tmp, path)
 
 
-def wait_for_gpu(min_free_gb: float, wait_hours: float) -> tuple[bool, float]:
+def gpu_room_gb(free_bytes: float, reserved_bytes: float = 0, allocated_bytes: float = 0) -> float:
+    """GB this process could use: the card's free memory plus its own unused allocator cache."""
+    return (free_bytes + max(0, reserved_bytes - allocated_bytes)) / 1e9
+
+
+def probe_gpu_gb() -> float:
+    """Room on the card as this process should see it.
+
+    torch keeps freed GPU memory in its own cache, and the driver reports that cache as
+    used. So first drop dead objects and hand the cache back, then count whatever cache
+    is still held but unused as room too.
+    """
+    gc.collect()
+    torch.cuda.empty_cache()
+    free, _total = torch.cuda.mem_get_info()
+    return gpu_room_gb(free, torch.cuda.memory_reserved(), torch.cuda.memory_allocated())
+
+
+def wait_for_gpu(min_free_gb: float, wait_hours: float, probe=None, sleep=time.sleep) -> tuple[bool, float]:
+    probe = probe or probe_gpu_gb
     deadline = time.time() + wait_hours * 3600
     while True:
-        free, _total = torch.cuda.mem_get_info()
-        free_gb = free / 1e9
+        free_gb = probe()
         if free_gb >= min_free_gb:
             return True, free_gb
         if time.time() >= deadline:
             return False, free_gb
         print(json.dumps({"waiting_for_gpu": True, "free_gb": round(free_gb, 2), "need_gb": min_free_gb}),
               flush=True)
-        time.sleep(60)
+        sleep(60)
 
 
 def load_mask(path: Path, n: int):
@@ -210,7 +235,9 @@ def main(argv=None) -> dict:
     if top >= cfg.vocab_size:
         raise SystemExit(f"data has token id {top} but the model's vocab_size is {cfg.vocab_size}")
     tokens_per_step = o["batch_size"] * block * o["accum"]
-    total_steps = int(o["max_steps"]) or max(1, int(o["max_tokens"] or len(train)) // tokens_per_step)
+    # Budget: --max-steps, else --max-tokens, else --epochs passes over the data, else one pass.
+    budget = int(o["max_tokens"]) or (int(float(o["epochs"]) * len(train)) if o["epochs"] else len(train))
+    total_steps = int(o["max_steps"]) or max(1, budget // tokens_per_step)
 
     torch.manual_seed(o["seed"])
     model = Brain(cfg).to(device)
@@ -238,6 +265,7 @@ def main(argv=None) -> dict:
 
     gen = torch.Generator().manual_seed(o["seed"])
     step, tokens, best = 0, 0, float("inf")
+    start_val = None  # validation loss of the starting weights (--eval-at-start), kept across sessions
     last_path = out / "last.pt"
     if last_path.exists() and not a.fresh:
         blob = torch.load(last_path, map_location="cpu", weights_only=False)
@@ -249,6 +277,7 @@ def main(argv=None) -> dict:
             scaler.load_state_dict(blob["scaler"])
         gen.set_state(blob["gen"])
         step, tokens, best = blob["step"], blob["tokens"], blob.get("best", float("inf"))
+        start_val = blob.get("val_at_start")
         log({"resumed": True, "step": step, "tokens": tokens})
     elif o["init_from"]:
         src = torch.load(Path(o["init_from"]).expanduser(), map_location="cpu", weights_only=False)
@@ -266,7 +295,7 @@ def main(argv=None) -> dict:
 
     def state(kind: str = "full") -> dict:
         blob = {"model": model.state_dict(), "config": cfg.to_dict(), "step": step, "tokens": tokens,
-                "best": best, "opts": o}
+                "best": best, "opts": o, "val_at_start": start_val}
         if kind == "full":
             blob.update({"opt": opt.state_dict(), "gen": gen.get_state(),
                          "scaler": scaler.state_dict() if scaler.is_enabled() else None})
@@ -280,6 +309,11 @@ def main(argv=None) -> dict:
     model.train()
     if device == "cuda":
         torch.cuda.reset_peak_memory_stats()
+    if int(o["eval_at_start"]) and step == 0:
+        # Where the starting weights stand (stage 2: the stage-1 brain on his turns, before any step).
+        v0 = evaluate(model, val, block, o["batch_size"], o["eval_batches"], device, amp, val_mask)
+        start_val = round(v0, 4)
+        log({"step": 0, "tokens": 0, "val_loss": start_val, "at_start": True})
     while step < total_steps:
         if o["yield_file"] and Path(o["yield_file"]).exists():
             status = "yielded"
@@ -289,6 +323,10 @@ def main(argv=None) -> dict:
             break
         if device == "cuda" and o["yield_free_gb"] and step % max(1, o["log_every"]) == 0:
             free_gb = torch.cuda.mem_get_info()[0] / 1e9
+            if free_gb < o["yield_free_gb"]:
+                # Our own allocator's cache may be what filled the card: hand it back and look again.
+                torch.cuda.empty_cache()
+                free_gb = torch.cuda.mem_get_info()[0] / 1e9
             if free_gb < o["yield_free_gb"]:
                 status = "yielded_vram"
                 yield_info = {"free_gb_at_yield": round(free_gb, 2)}
@@ -301,7 +339,7 @@ def main(argv=None) -> dict:
             x, y = sample_batch(train, train_mask, block, o["batch_size"], hi, gen, device)
             with amp():
                 _, loss = model(x, y)
-            loss_sum += float(loss)
+            loss_sum += float(loss.detach())
             scaler.scale(loss / o["accum"]).backward()
         scaler.unscale_(opt)
         gnorm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), o["grad_clip"]))
@@ -337,6 +375,8 @@ def main(argv=None) -> dict:
     extra = {"step": step, "total_steps": total_steps, "tokens": tokens, "params": n_params,
              "best_val_loss": None if best == float("inf") else round(best, 4), "device": device,
              "dtype": dtype, "session_hours": round((time.time() - session_start) / 3600, 3), **yield_info}
+    if start_val is not None:
+        extra["val_loss_at_start"] = start_val
     if device == "cuda":
         extra["peak_gb"] = round(torch.cuda.max_memory_allocated() / 1e9, 2)
     if status == "done":

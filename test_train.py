@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from array import array
 from pathlib import Path
+from unittest import mock
 
 HAVE = all(importlib.util.find_spec(m) is not None for m in ("torch", "numpy"))
 
@@ -113,6 +114,85 @@ class TrainTests(unittest.TestCase):
             np.zeros(5, dtype=np.uint8).tofile(bad / "val.mask")
             with self.assertRaises(SystemExit):
                 train.main(["--config", str(cfg), "--data", str(bad), "--out", str(d / "bad"), "--max-steps", "2"])
+
+    def test_epochs_budget_and_eval_at_start(self):
+        from brain import train
+        with tempfile.TemporaryDirectory(prefix="mv2-brain-test-", ignore_cleanup_errors=True) as d:
+            d = Path(d)
+            write_data(d, n_train=5120)
+            cfg = tiny_config(d)
+            run = d / "run"
+            # 2 passes over 5,120 tokens at 8 x 32 tokens per step = 40 steps.
+            s = train.main(["--config", str(cfg), "--data", str(d), "--out", str(run), "--epochs", "2",
+                            "--eval-at-start", "1", "--eval-every", "0"])
+            self.assertEqual(s["status"], "done")
+            self.assertEqual(s["total_steps"], 40)
+            self.assertEqual(s["step"], 40)
+            logs = [json.loads(x) for x in (run / "log.jsonl").read_text().splitlines()]
+            vals = [r for r in logs if "val_loss" in r]
+            self.assertEqual([r["step"] for r in vals], [0, 40])
+            self.assertTrue(vals[0].get("at_start"))
+            self.assertLess(vals[1]["val_loss"], vals[0]["val_loss"])
+            self.assertEqual(s["val_loss_at_start"], vals[0]["val_loss"])
+
+            # --max-tokens wins over --epochs, and without --eval-at-start nothing is scored at step 0.
+            run2 = d / "run2"
+            s2 = train.main(["--config", str(cfg), "--data", str(d), "--out", str(run2), "--epochs", "2",
+                             "--max-tokens", "2560", "--eval-every", "0"])
+            self.assertEqual(s2["total_steps"], 10)
+            self.assertNotIn("val_loss_at_start", s2)
+
+    def test_gpu_room_counts_own_cache_and_wait_retries(self):
+        from brain import train
+        # A card that looks full because this process's own cache holds it still has room.
+        self.assertAlmostEqual(train.gpu_room_gb(0, 4_000_000_000, 500_000_000), 3.5)
+        self.assertAlmostEqual(train.gpu_room_gb(1_000_000_000), 1.0)
+        self.assertAlmostEqual(train.gpu_room_gb(1_000_000_000, 100, 200), 1.0)
+
+        readings = iter([0.2, 0.9, 3.0])
+        naps = []
+        ok, free = train.wait_for_gpu(1.5, 1.0, probe=lambda: next(readings), sleep=naps.append)
+        self.assertTrue(ok)
+        self.assertEqual(free, 3.0)
+        self.assertEqual(naps, [60, 60])
+
+        ok, free = train.wait_for_gpu(1.5, 0.0, probe=lambda: 0.3, sleep=naps.append)
+        self.assertFalse(ok)
+        self.assertEqual(free, 0.3)
+        self.assertEqual(len(naps), 2)  # gave up without sleeping
+
+    def test_probe_hands_back_own_cache_first(self):
+        import torch
+        from brain import train
+        calls = []
+
+        def fake_empty():
+            calls.append("empty")
+
+        def fake_info():
+            calls.append("info")
+            return (1_000_000_000, 4_000_000_000)
+
+        with mock.patch.object(torch.cuda, "empty_cache", fake_empty), \
+                mock.patch.object(torch.cuda, "mem_get_info", fake_info), \
+                mock.patch.object(torch.cuda, "memory_reserved", lambda: 2_500_000_000), \
+                mock.patch.object(torch.cuda, "memory_allocated", lambda: 500_000_000):
+            self.assertAlmostEqual(train.probe_gpu_gb(), 3.0)
+        self.assertEqual(calls, ["empty", "info"])
+
+    def test_stage2_config_matches_the_stage1_model(self):
+        # --init-from refuses a checkpoint whose model config differs, so the two must stay identical.
+        from brain.train import DEFAULTS
+        root = Path(__file__).resolve().parent
+        base = json.loads((root / "configs" / "base-100m.json").read_text(encoding="utf-8"))
+        s2 = json.loads((root / "configs" / "stage2-100m.json").read_text(encoding="utf-8"))
+        self.assertEqual(s2["model"], base["model"])
+        self.assertTrue(set(s2["train"]) <= set(DEFAULTS))
+        self.assertEqual(s2["train"]["batch_size"] * s2["train"]["block"] * s2["train"]["accum"], 16384)
+
+    def test_experiment_release_gpu_is_safe_without_a_gpu(self):
+        from brain import experiment
+        experiment.release_gpu()  # must never raise, with or without CUDA
 
     def test_checkpointing_gives_the_same_gradients(self):
         import torch

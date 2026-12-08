@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Copyright 2026 Munim, Inc. Licensed under the Apache License, Version 2.0 (Apache-2.0).
 #
-# MV2's brain on the Blade (WSL Ubuntu, as root): wait for the data, measure B1, then
-# train S1 (configs/base-100m.json) in polite sessions until it is done. Start it from
-# Windows so the WSL VM stays up exactly as long as the work runs, for example:
+# MV2's brain on the Blade (WSL Ubuntu, as root): wait for the data, measure B1, train
+# S1 (configs/base-100m.json) in polite sessions until it is done, then let it talk,
+# write its GGUF, build the stage-2 set from his own turns and train S2 on it
+# (configs/stage2-100m.json). Every step is skipped when its output already exists, so
+# starting the script again always continues. Start it from Windows so the WSL VM stays
+# up exactly as long as the work runs, for example:
 #   Start-Process -WindowStyle Hidden wsl.exe -ArgumentList '-d','Ubuntu','-u','root','--','bash','/root/mv2-brain/code/scripts/blade_chain.sh'
 #
 # Sharing rules it keeps:
@@ -11,7 +14,13 @@
 # - it yields the card within seconds when the nightly own_cycle starts (own-cycle-train
 #   unit active), when $ROOT/YIELD exists, or when free VRAM drops under YIELD_FREE_GB
 #   (someone else needs memory), and waits for own_cycle to finish before going on;
+# - a YIELD file somebody else wrote (anything not starting with "own_cycle ") is
+#   respected for up to 6 hours instead of being removed;
 # - one session at a time; a lock file stops a second copy.
+# Privacy: his own conversations ($OWN_DATA), the stage-2 set built from them, the
+# stage-2 weights and anything they generate stay on this machine ($ROOT/data,
+# $ROOT/runs, $ROOT/gguf/s2, $ROOT/private). $ROOT/reports only ever gets counts,
+# losses and scores, plus samples of the stage-1 brain (trained on public text only).
 # While it waits for data it pulls the finished dataset from Inspiron itself
 # (brain.fetch: only after Inspiron's prep.done says "exit 0", sha256-checked).
 # Everything it writes stays under $ROOT. Progress: $ROOT/chain.log and $ROOT/reports/.
@@ -20,8 +29,12 @@ ROOT=${BRAIN_ROOT:-/root/mv2-brain}
 DATA=${DATA:-$ROOT/data/babylm26-strict-v1}
 RUN=${RUN:-$ROOT/runs/base-100m-v1}
 CONFIG=${CONFIG:-configs/base-100m.json}
+OWN_DATA=${OWN_DATA:-/root/mv2-own-model/data}
+DATA2=${DATA2:-$ROOT/data/mv2-dialog-v1}
+RUN2=${RUN2:-$ROOT/runs/stage2-100m-v1}
+CONFIG2=${CONFIG2:-configs/stage2-100m.json}
 SESSION_HOURS=${SESSION_HOURS:-3}
-MAX_WALL_HOURS=${MAX_WALL_HOURS:-48}
+MAX_WALL_HOURS=${MAX_WALL_HOURS:-336}
 DATA_WAIT_HOURS=${DATA_WAIT_HOURS:-36}
 MIN_FREE_GB=${MIN_FREE_GB:-4.0}
 YIELD_FREE_GB=${YIELD_FREE_GB:-0.4}
@@ -37,6 +50,13 @@ own_cycle_busy() {
   systemctl --user is-active --quiet own-cycle-train 2>/dev/null && return 0
   return 1
 }
+# True while a YIELD file written by somebody else (not this script's watcher) is fresh.
+foreign_yield() {
+  [ -f "$ROOT/YIELD" ] || return 1
+  grep -q '^own_cycle ' "$ROOT/YIELD" 2>/dev/null && return 1
+  [ -n "$(find "$ROOT/YIELD" -mmin -360 2>/dev/null)" ]
+}
+run_done() { [ -f "$1/summary.json" ] && grep -q '"status": "done"' "$1/summary.json"; }
 # Quiet window (UTC hours): no session starts in it or runs into it, so own_cycle's
 # nightly training (seen 09:23-12:11Z on 2026-12-05) always finds the card free.
 QUIET_START_UTC=${QUIET_START_UTC:-8}
@@ -94,39 +114,108 @@ if [ ! -f "$REPORTS/b1-summary.json" ]; then
   say "B1 done: $(tail -n 1 "$REPORTS/b1.log" | cut -c1-300)"
 fi
 
+# run_sessions LABEL TAG RUN_DIR CONFIG DATA_DIR [extra brain.train arguments...]
+# Polite training sessions until RUN_DIR/summary.json says done (returns 0) or the
+# wall-time cap is reached (returns 1). TAG names the files it leaves in $REPORTS.
+run_sessions() {
+  local label=$1 tag=$2 run=$3 config=$4 data=$5
+  shift 5
+  local n=0 avail limit hours watcher rc
+  while :; do
+    if run_done "$run"; then say "$label done"; return 0; fi
+    if [ $(( $(date +%s) - start )) -ge $((MAX_WALL_HOURS * 3600)) ]; then say "wall-time cap reached; stopping (resume by starting again)"; return 1; fi
+    if own_cycle_busy; then sleep 600; continue; fi
+    if foreign_yield; then say "$label waiting: YIELD is held by someone else"; sleep 600; continue; fi
+    avail=$(minutes_before_quiet)
+    limit=$(( SESSION_HOURS * 60 ))
+    [ "$avail" -lt "$limit" ] && limit=$avail
+    if [ "$limit" -lt 20 ]; then sleep 600; continue; fi
+    hours=$(awk -v m="$limit" 'BEGIN { printf "%.2f", m / 60 }')
+    rm -f "$ROOT/YIELD"
+    ( while sleep 20; do
+        if own_cycle_busy; then echo "own_cycle $(date -u +%FT%TZ)" > "$ROOT/YIELD"; fi
+      done ) &
+    watcher=$!
+    n=$((n + 1))
+    say "$label session $n starting (up to $hours h)"
+    nice -n 10 "$PY" -m brain.train --config "$config" --data "$data" --out "$run" \
+      --min-free-gb "$MIN_FREE_GB" --wait-hours 0.25 --max-hours "$hours" \
+      --yield-file "$ROOT/YIELD" --yield-free-gb "$YIELD_FREE_GB" --evals-dir "$ROOT/evals" "$@" \
+      > "$REPORTS/$tag-session-$n.log" 2>&1
+    rc=$?
+    kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
+    cp "$run/summary.json" "$REPORTS/$tag-summary.json" 2>/dev/null
+    grep -E '"val_loss"|"summary"' "$run/log.jsonl" > "$REPORTS/$tag-progress.jsonl" 2>/dev/null
+    say "$label session $n exit $rc: $(cut -c1-300 "$run/summary.json" 2>/dev/null | tr -d '\n ')"
+    # Mirror stage-1 weights (public text only; not optimizer state) to Inspiron when it
+    # is reachable; never fatal. Stage-2 weights are never copied anywhere.
+    if [ "$tag" = "s1" ] && ssh -o BatchMode=yes -o ConnectTimeout=10 inspiron true 2>/dev/null; then
+      ssh -o BatchMode=yes inspiron 'mkdir -p ~/mv2-brain/ckpt/base-100m-v1' 2>/dev/null
+      scp -q -o BatchMode=yes "$run"/best.pt "$run"/ckpt-*M.pt "$run"/summary.json "$run"/log.jsonl \
+        inspiron:mv2-brain/ckpt/base-100m-v1/ 2>/dev/null && say "mirrored to inspiron"
+    fi
+    if grep -q '"status": "no_gpu_room"' "$run/summary.json" 2>/dev/null; then sleep 1800; else sleep 300; fi
+  done
+}
+
 # 3. S1 sessions until summary.json says done.
-n=0
-while :; do
-  if [ -f "$RUN/summary.json" ] && grep -q '"status": "done"' "$RUN/summary.json"; then say "S1 done"; break; fi
-  if [ $(( $(date +%s) - start )) -ge $((MAX_WALL_HOURS * 3600)) ]; then say "wall-time cap reached; stopping (resume by starting again)"; break; fi
-  if own_cycle_busy; then sleep 600; continue; fi
-  avail=$(minutes_before_quiet)
-  limit=$(( SESSION_HOURS * 60 ))
-  [ "$avail" -lt "$limit" ] && limit=$avail
-  if [ "$limit" -lt 20 ]; then sleep 600; continue; fi
-  hours=$(awk -v m="$limit" 'BEGIN { printf "%.2f", m / 60 }')
-  rm -f "$ROOT/YIELD"
-  ( while sleep 20; do
-      if own_cycle_busy; then echo "own_cycle $(date -u +%FT%TZ)" > "$ROOT/YIELD"; fi
-    done ) &
-  watcher=$!
-  n=$((n + 1))
-  say "S1 session $n starting (up to $hours h)"
-  nice -n 10 "$PY" -m brain.train --config "$CONFIG" --data "$DATA" --out "$RUN" \
-    --min-free-gb "$MIN_FREE_GB" --wait-hours 0.25 --max-hours "$hours" \
-    --yield-file "$ROOT/YIELD" --yield-free-gb "$YIELD_FREE_GB" --evals-dir "$ROOT/evals" \
-    > "$REPORTS/s1-session-$n.log" 2>&1
-  rc=$?
-  kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
-  cp "$RUN/summary.json" "$REPORTS/s1-summary.json" 2>/dev/null
-  grep -E '"val_loss"|"summary"' "$RUN/log.jsonl" > "$REPORTS/s1-progress.jsonl" 2>/dev/null
-  say "S1 session $n exit $rc: $(cut -c1-300 "$RUN/summary.json" 2>/dev/null | tr -d '\n ')"
-  # Mirror weights (not optimizer state) to Inspiron when it is reachable; never fatal.
-  if ssh -o BatchMode=yes -o ConnectTimeout=10 inspiron true 2>/dev/null; then
-    ssh -o BatchMode=yes inspiron 'mkdir -p ~/mv2-brain/ckpt/base-100m-v1' 2>/dev/null
-    scp -q -o BatchMode=yes "$RUN"/best.pt "$RUN"/ckpt-*M.pt "$RUN"/summary.json "$RUN"/log.jsonl \
-      inspiron:mv2-brain/ckpt/base-100m-v1/ 2>/dev/null && say "mirrored to inspiron"
+run_sessions S1 s1 "$RUN" "$CONFIG" "$DATA"
+
+if run_done "$RUN"; then
+  # 4. S1 is done: scores, a few samples (CPU) and its GGUF. Each once.
+  cp "$RUN/minimal_pairs.json" "$REPORTS/s1-minimal-pairs.json" 2>/dev/null
+  if [ ! -f "$REPORTS/s1-samples.json" ]; then
+    nice -n 10 "$PY" -m brain.sample --ckpt "$RUN/best.pt" --tokenizer "$DATA/tokenizer.json" \
+      --out "$REPORTS/s1-samples.json" --device cpu > "$REPORTS/s1-sample.log" 2>&1
+    say "S1 samples exit $?"
   fi
-  if grep -q '"status": "no_gpu_room"' "$RUN/summary.json" 2>/dev/null; then sleep 1800; else sleep 300; fi
-done
+  if [ ! -f "$ROOT/gguf/s1/done" ]; then
+    mkdir -p "$ROOT/gguf/s1"
+    "$PY" -c 'import gguf' 2>/dev/null || "$ROOT/venv/bin/pip" install -q gguf > "$REPORTS/gguf-install.log" 2>&1
+    nice -n 10 "$PY" -m brain.gguf_export --ckpt "$RUN/best.pt" --tokenizer "$DATA/tokenizer.json" \
+      --out "$ROOT/gguf/s1/mv2-brain-s1.gguf" --name mv2-brain-s1 > "$REPORTS/s1-gguf.log" 2>&1
+    rc=$?
+    [ "$rc" -eq 0 ] && date -u +%FT%TZ > "$ROOT/gguf/s1/done"
+    say "S1 GGUF export exit $rc"
+  fi
+
+  # 5. Stage-2 data from his own turns (private; counts only go to reports).
+  if [ -d "$OWN_DATA" ] && [ ! -f "$DATA2/manifest.json" ]; then
+    mkdir -p "$ROOT/private"
+    say "S2 data build starting"
+    nice -n 10 "$PY" -m brain.dialog build "$OWN_DATA" --tokenizer "$DATA/tokenizer.json" --out "$DATA2" \
+      > "$REPORTS/s2-data-counts.json" 2> "$ROOT/private/s2-data-build.err"
+    say "S2 data build exit $? ($(wc -c < "$ROOT/private/s2-data-build.err" 2>/dev/null) bytes of stderr kept private)"
+  fi
+
+  # 6. S2: stage 2 on his own turns, from S1's best weights (pre-registered in EXPERIMENTS.md).
+  if [ -f "$DATA2/manifest.json" ]; then
+    run_sessions S2 s2 "$RUN2" "$CONFIG2" "$DATA2" --init-from "$RUN/best.pt"
+  else
+    say "S2 skipped: no stage-2 data at $DATA2"
+  fi
+
+  if run_done "$RUN2"; then
+    # 7. S2 is done: scores to reports; the GGUF and samples stay private on this machine.
+    cp "$RUN2/minimal_pairs.json" "$REPORTS/s2-minimal-pairs.json" 2>/dev/null
+    if [ ! -f "$ROOT/gguf/s2/done" ]; then
+      mkdir -p "$ROOT/gguf/s2" "$ROOT/private"
+      nice -n 10 "$PY" -m brain.gguf_export --ckpt "$RUN2/best.pt" --tokenizer "$DATA/tokenizer.json" \
+        --out "$ROOT/gguf/s2/mv2-brain-v0.gguf" --name mv2-brain-v0 > "$ROOT/private/s2-gguf.log" 2>&1
+      rc=$?
+      [ "$rc" -eq 0 ] && date -u +%FT%TZ > "$ROOT/gguf/s2/done"
+      say "S2 GGUF export exit $rc"
+    fi
+    if [ ! -f "$ROOT/private/s2-samples.json" ]; then
+      nice -n 10 "$PY" -m brain.sample --ckpt "$RUN2/best.pt" --tokenizer "$DATA/tokenizer.json" \
+        --out "$ROOT/private/s2-samples.json" --device cpu --max-new 80 \
+        --prompt '<|user|>how are you doing today?<|mv2|>' \
+        --prompt '<|user|>what are you working on right now?<|mv2|>' \
+        --prompt '<|user|>what is the population of Lisbon?<|mv2|>' \
+        --prompt '<|user|>do you remember what we decided yesterday?<|mv2|>' \
+        > "$ROOT/private/s2-sample.log" 2>&1
+      say "S2 samples exit $? (kept private)"
+    fi
+  fi
+fi
 say "chain finished"

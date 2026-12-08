@@ -1,0 +1,7 @@
+{
+ "note": "S2 (EXPERIMENTS.md): stage 2 of MV2's first brain. Starts from S1's best.pt (--init-from) and trains only on his own chosen replies in mv2-dialog-v1 (brain.dialog; the mask keeps every other speaker out of the loss). The model section must stay identical to configs/base-100m.json. The private set is small (tens of thousands of short conversations), so steps are small (2 x 1024 x 8 = 16,384 tokens), the learning rate is low, the budget is 3 passes, and best.pt is whichever evaluation point had the lowest loss on his held-out turns. --eval-at-start records where the stage-1 brain stood before any step.",
+ "model": {"vocab_size": 16384, "d_model": 768, "n_layer": 12, "n_head": 12, "n_loop": 1, "ctx": 1024},
+ "train": {"batch_size": 2, "block": 1024, "accum": 8, "lr": 0.0001, "min_lr_ratio": 0.1, "warmup_steps": 30,
+           "epochs": 3, "eval_every": 25, "eval_batches": 40, "eval_at_start": 1, "log_every": 5,
+           "ckpt_minutes": 10, "seed": 1337}
+}
