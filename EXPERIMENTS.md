@@ -430,6 +430,66 @@ oracle paragraph, so this measures reading and abstaining, not searching; the "I
 know" sentences are fixed, so he learns when to say it, not graded doubt; SQuAD questions
 were written by people looking at the paragraph, so word overlap is high; one seed.
 
+*Clarifications, 2026-12-09 ~06:00Z, written with `brain/lookup_eval.py` (v0.1.12), before any L1
+training and before anything was scored. They fill in details the text above leaves open and
+change no prediction, threshold, measure or decision rule.*
+1. The prompt starts with `<|endoftext|>`, as every packed training conversation is entered and
+   as `brain.sample` and `brain.prefeval` do: `<|endoftext|><|user|>question<|mv2|>`.
+2. Both decoding passes (the first, and the reply after the look-up) allow at most 64 new
+   tokens. Reserved tokens are dropped when a reply or query is turned back into text.
+3. Prompts of equal length are decoded together in batches. Greedy decoding is deterministic and
+   each row is cut at its first stop token, so this gives the same result as decoding one
+   question at a time (a unit test checks it). No padding or attention mask is involved.
+4. If he emitted `<|lookup|>`, everything he produced is kept, then `<|result|>`, the record's
+   prepared result and `<|mv2|>` are appended; if no stop token came within 64 tokens, the
+   query is taken as it stands. An empty reply is not an abstention (`abstained` finds no
+   pattern), but its empty prediction scores like "no answer" in F1; empty replies are counted
+   in the output (`empty_replies`).
+5. The Blade chain runs L1 right after S1's own scores and before S2 (best effort: a failing L1
+   step never blocks S2), and scores `best.pt` once, in fp32, on all of SQuAD 2.0 dev.
+
+## L1p: a 17M pilot of the look-up stage, and the rehearsal of L1's pipeline (frozen 2026-12-09 ~06:00Z, before the look-up data is built on the Dell, before any L1p training and before anything is scored)
+
+**Question.** (1) Does L1's whole pipeline (fetch SQuAD, build the conversations, build the
+masked token files, train, generate and score with `brain.lookup_eval`) run end to end on real
+files? It has only been tested on tiny fakes, and the Blade run costs hours; a fault found on the
+Dell's idle card costs minutes. (2) How much of the look-up behaviour does a brain with 16.9M
+parameters that has read only 20M tokens learn in one pass? Set beside L1's 97.5M brain that has
+read 1.3B tokens, that says how much of the behaviour needs language and how much needs only the
+protocol.
+
+**Run.** The Dell's GTX 1050 (fp32). Start: E2's arm B (`runs/e2/B_muon_fresh/best.pt`, validation
+loss 3.4284, BLiMP-fast 0.6721). Data: `squad-lookup-v1` exactly as L1 (same builder, same 2% split
+rule, same stage-1 tokenizer). `configs/l1p-17m.json`: one pass (about 25M tokens), steps of
+32 x 256 = 8,192 tokens, AdamW, lr 3e-4 with 50 warm-up steps and cosine decay to 3e-5, evaluation
+every 250 steps and one before step 1, seed 1337. `scripts/dell_l1p.ps1` also scores the starting
+weights on the first 300 questions of each kind before any training. The context is 256 tokens, so
+a long result plus its question can be cut from the left; L1 (context 1024) does not have that.
+
+**Measure and predictions.** The same runtime, scorer and thresholds as L1, on all of SQuAD 2.0
+dev: M1, M2 (with HasAns F1 and NoAns accuracy), M3 and the always-abstain baseline; P1-P5 as
+written in L1 are applied to the pilot and reported as pilot verdicts (they are not L1's grade).
+One more check: Q6, grammar kept, BLiMP-fast of L1p's `best.pt` is no more than 0.03 below E2
+arm B's (0.6721).
+
+**Decision rule.** Nothing about S1, L1, S2 or the gate depends on the pilot's scores. A fault in
+`brain.lookup_eval`, `brain.lookup_data`, the chain step or the config that the rehearsal finds is
+fixed, published with a dated amendment here, and only then does the Blade's L1 result count (if
+the Blade has already scored L1 on the faulty code, that score is reported as ungraded and L1 is
+run again). If the pilot's NoAns accuracy is below 0.60, L1 is expected to need the harder
+unanswerable build too, and we say so before reading L1's score.
+
+**What would not count.** A pilot that stops early; any change to the pilot's configuration,
+decoding or scoring after its first training step; choosing the checkpoint with SQuAD dev.
+
+**Honest prior.** P1 is very likely and P5 likely (fixed phrases after a fixed marker). P4 is the
+open question at this size: a small brain may learn "answer when the result has a likely span, abstain
+when it does not" only crudely, so NoAns accuracy near 0.4-0.7 would not be a surprise. P3 is a
+coin flip: copying a span from a 150-token result is an induction behaviour small models learn
+early, but with 20M tokens of reading its answers may often be the wrong span. Q6 is likely.
+One seed, one pass; the pilot says nothing about the 97.5M brain beyond a first look at how much
+the protocol itself costs to learn.
+
 ---
 
 ## Results
@@ -475,10 +535,15 @@ supplement-fast 0.616.
 | 2026-12-06 04:33 | 8 (1.90 h, gave the card back) | 298.2M | 2.7921 |
 | 2026-12-06 07:31 | 9 (2.87 h, stopped before the quiet window) | 425.3M | 2.7354 |
 | 2026-12-08 ~12:15 | after the 01:02Z restart; paused in the 08-13Z quiet window | step 10,141 = 664.6M | not collected |
+| 2026-12-08 20:39 | session ended exit 0 | step 14,124 = 925.6M | 2.6392 |
+| 2026-12-08 23:45 | session ended exit 0 | step 16,219 = 1,062.9M | 2.6359 |
 
 Validation loss at every 250-step evaluation (16.4M tokens apart) fell at each one
 from 4.3728 (16.4M tokens) to 2.7354 (409.6M tokens), the latest being 2.7461,
-2.7413, 2.7354 (`reports/s1-progress.jsonl` on the Blade, copied 2026-12-08).
+2.7413, 2.7354 (`reports/s1-progress.jsonl` on the Blade, copied 2026-12-08). Between steps
+14,124 and 16,219 (137M tokens) the best loss moved only from 2.6392 to 2.6359: the curve is
+flattening as the cosine schedule's learning rate falls, which is expected, and it has not turned
+up (a hands report, 2026-12-09 00:28Z; the per-evaluation lines were not collected).
 
 - Real speed over a full session, with evaluations and checkpoints, was about
   11.5k tokens per second (124,321,792 tokens in 3.002 h). At that speed the 1.3B
@@ -495,15 +560,12 @@ from 4.3728 (16.4M tokens) to 2.7354 (409.6M tokens), the latest being 2.7461,
   ended at 07:31:44Z the same morning with exit -1. Both had been started from
   agent threads, and neither log says what ended them. The chain was restarted on
   v0.1.3 (code 0d091ad) at 2026-12-08 01:02Z and resumed S1 from its last
-  checkpoint; the Blade's card showed 97% use and 6.95 GB in use at 02:31Z, and 100%
-  busy with 6.0 GB in use at 11:34Z (the machine-load file; it does not say which
-  program holds the card).
-- From 01:02Z to the quiet window the chain added about 239M tokens (step 6,489 to
-  10,141), so S1 is about 51% done; about 635M tokens (roughly 15 GPU-hours at 11.5k
-  tokens per second) remain.
-- At 2026-12-08 23:57Z the Blade's card was again 97% busy with 6.97 GB in use (the
-  machine-load file), consistent with S1 training after the quiet window; the step was
-  not collected.
+  checkpoint.
+- Since then the chain updated itself to v0.1.8 (c2d796d, 17:39Z, tests passed on the Blade:
+  84 tests, 2 skipped) and started session 3 of this stretch at 23:50Z with 3,617 of 19,836
+  steps left (about 237M tokens, about 5.7 GPU-hours at 11.5k tokens per second). At
+  2026-12-09 05:20Z the Blade's card was still 97% busy with 6.98 GB in use (the machine-load
+  file), as expected if that session was still running.
 - A copy of S1's `best.pt` (390,190,819 bytes) and `summary.json` is on Inspiron
   (`~/mv2-brain/ckpt/base-100m-v1`), copied with Windows' ssh/scp; from WSL, ssh to
   Inspiron fails host-key verification, so the chain's own mirror step cannot run yet.
@@ -541,21 +603,62 @@ the Dell's GTX 1050 in fp32. Arm A ran 2026-12-06 01:48-02:58Z; arms B and C ran
   quality gain at equal compute, in this regime. It does not say what happens at 97.5M
   parameters and 1.3B tokens.
 
-### E2
+### E2 (graded 2026-12-09, frozen rule applied as written)
 
-Pre-registered 2026-12-08; its code (v0.1.8, commit c2d796d) passed its tests at publish.
-**Not started yet:** the 2026-12-08 16:53Z agent session meant to start it had no access to
-the machines' thread tools and stopped by its own rule before touching anything; at 23:57Z
-the Dell's GTX 1050 was idle (749 MB in use). `scripts/dell_e2.ps1` starts it.
+All four arms finished under the frozen budget (19,996,672 tokens, 2,441 steps) on the
+Dell's GTX 1050 in fp32, one after another, 2026-12-09 00:20-05:12Z, code 102804f (v0.1.9).
+Source: `runs/e2/e2_results.json` (and each arm's `log.jsonl`), copied to the hands-downloads
+folder.
+
+| Arm | Optimizer | Data | Best val loss | BLiMP-fast | Supplement-fast | Median tokens/s | Wall hours |
+|---|---|---|---|---|---|---|---|
+| A_adamw_fresh | AdamW | fresh (159.6M available) | 3.6069 | 0.6672 | 0.640 | 4,765 | 1.33 |
+| B_muon_fresh | Muon + AdamW | fresh | **3.4284** | 0.6721 | 0.616 | 4,696 | 1.25 |
+| C_adamw_rep | AdamW | 2.1M-token slice, about 9.5 passes | 4.4238 | 0.6038 | 0.580 | 5,366 | 1.11 |
+| D_muon_rep | Muon + AdamW | the same slice | 4.5113 | 0.5784 | 0.600 | 4,981 | 1.17 |
+
+- **P1 holds:** A - B = 3.6069 - 3.4284 = **0.1785** nats, six times the 0.03 bar.
+- **P2 fails, and the sign reversed:** Muon's gain on the repeated slice is C - D = 4.4238 - 4.5113
+  = **-0.0875** (Muon is worse there), against +0.1785 on fresh data. Both arms reached their best
+  validation loss at the 1,000-step evaluation (about 3.9 passes) and then rose; the AdamW arm to
+  4.6621 and the Muon arm to 5.1756 by the end. At step 2,400 the training losses were 2.15
+  (AdamW) and 1.44 (Muon): on a small repeated slice Muon fits the training windows faster and
+  generalises worse, the opposite of what the P2 hypothesis wanted.
+- **P3 holds:** BLiMP-fast of B (0.6721) is above A's (0.6672) minus 0.01. (Supplement-fast, 5
+  tasks, is 0.616 against 0.640; not a prediction, and one task is 4 points of the macro.)
+- **P4 holds:** C - A = **0.8169** nats (and D - B = 1.0829): nine passes over 2M tokens cost far
+  more than fresh text.
+- **Decision (frozen rule): the next full Blade run uses Muon.** Median speed ratio A/B = 4,765 /
+  4,696 = 1.015, far under the 1.25 allowed. S1 is not changed, and the fine-tuning stages (L1,
+  S2, PS1) stay on AdamW, whose settings are already frozen.
+- **Reproducibility.** Arm A reran E1's arm A on the new code and reproduced it exactly: its
+  evaluations at steps 500, 1,000 and 1,500 (4.3073, 3.9957, 3.7933) and its best 3.6069 are E1's,
+  digit for digit. That shows the run is deterministic, not that a second seed would agree.
+- Limits: one seed per arm, 16.9M parameters, 20M tokens, both optimizers on E1's borrowed
+  learning rate (1e-3, untuned; Muon is often run at a different one), fp32 on a Pascal card.
+  The 0.18-nat gap is large against the 0.02 we guessed a second seed could move, but it was not
+  measured. The repeated condition (2M tokens, 9.5 passes) is far harsher than S1's (160M tokens,
+  about 8 passes), and S1's validation loss kept falling at every evaluation, so P2 says nothing
+  about whether Muon over-fits S1's data. This is an engineering decision for MV2's brain; the
+  Muon-versus-AdamW advantage on fresh data is the published expectation, and we claim nothing
+  new from it. Whether it also holds at 97.5M parameters needs its own run (a Muon rerun of S1
+  costs about 31 GPU-hours on the Blade; not scheduled).
 
 ### L1
 
-Pre-registered 2026-12-09. The look-up data is built and its counts checked by a sealed CPU
-job (`own-brain-squad-lookup-v1`) before any training; L1 itself waits for S1.
+Pre-registered 2026-12-09; clarifications and `brain/lookup_eval.py` added in v0.1.12 before any
+training or scoring. The Blade chain trains and scores L1 right after S1. The sealed CPU job
+`own-brain-squad-lookup-v1` (build the data, report counts and hashes) was still waiting for
+memory at 05:20Z; L1p's Dell run builds the same data itself, so the counts will be reported from
+there first.
+
+### L1p
+
+Pre-registered 2026-12-09 ~06:00Z (above). Not started when this was written.
 
 ### S2
 
-(not run yet; waits for S1 to finish)
+(not run yet; waits for S1 to finish and L1)
 
 ### J1
 

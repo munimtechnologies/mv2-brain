@@ -21,9 +21,10 @@ only on his own machines and never enter this repository.
 
 See [PROGRESS.md](PROGRESS.md) for the dated log and [EXPERIMENTS.md](EXPERIMENTS.md)
 for pre-registered experiments (E1 looped vs flat depth, graded: flat wins; E2 Muon vs
-AdamW on fresh and repeated data, pre-registered; B1 Blade throughput; S1 the first full
-brain, training, about half done; S2 his own turns; J1 chosen versus rejected; PS1 the
-preference stage; L1 look it up or say "I don't know", pre-registered). The current brain
+AdamW on fresh and repeated data, graded: Muon wins on fresh data by 0.18 nats, loses on a
+small repeated slice; B1 Blade throughput; S1 the first full brain, training, nearly done;
+S2 his own turns; J1 chosen versus rejected; PS1 the preference stage; L1 look it up or say
+"I don't know", its runtime written; L1p a 17M pilot and rehearsal of L1). The current brain
 stays until a new one honestly wins MV2's own gate (`own_gate`) and his self-evaluation. No
 trained weights are published yet.
 
@@ -35,11 +36,11 @@ trained weights are published yet.
 | Data | BabyLM 2026 Strict: 100M words of mostly spoken and child-directed English (CHILDES, BNC spoken, Switchboard, subtitles, Simple Wikipedia, children's books), detoxified | Close to what a person hears and reads growing up, not web-scale facts |
 | Layout | Decoder-only, RMSNorm, rotary positions, SwiGLU, no biases, tied embeddings, Hugging Face Llama names | Exports to `LlamaForCausalLM` or straight to GGUF, then Ollama, so own_gate can test it like any other model |
 | Depth | Optional recurrent depth (`n_loop`): the same blocks applied several times | More thinking per parameter. Unrolls to a plain Llama at export. E1 found that at 17M parameters and 20M tokens it recovers about a quarter of what distinct layers give, so the full runs are flat |
-| Optimizer | AdamW by default; `--optimizer muon` (`brain/muon.py`) gives the blocks' weight matrices Muon with Moonshot's RMS-matched scaling and keeps AdamW for the embedding and norms | E2 decides which one the next full run uses, on fresh data and on data repeated about ten times, the way a 100M-word brain sees its corpus |
+| Optimizer | AdamW by default; `--optimizer muon` (`brain/muon.py`) gives the blocks' weight matrices Muon with Moonshot's RMS-matched scaling and keeps AdamW for the embedding and norms | E2 (one seed, 17M, untuned learning rate): Muon beat AdamW by 0.18 nats on fresh text at 1.5% more time per token, did not hurt grammar, and was worse on a small slice repeated 9.5 times. The next full run uses Muon |
 | Tokenizer | Byte-level BPE, 16,384 entries, with reserved `<|user|> <|mv2|> <|memory|> <|lookup|> <|result|>` tokens | Later stages (his conversations, memory and look-up) need no new vocabulary |
 | Memory | Activation checkpointing (`--grad-ckpt 1`), micro-batch 2 x 1024 | The Blade's card has about 4.4 GiB free while his live brain runs |
 | Facts | Looked up, not stored: the look-up stage (`brain/lookup_data.py`) teaches the brain to ask, answer from what comes back, and say "I don't know" when it does not say | A person-sized brain cannot hold the world's facts, and should not pretend to |
-| Eval | BabyLM 2026 fast BLiMP (67 tasks) and supplement (5 tasks) minimal pairs, plus held-out loss; the organisers' GPT-2 baseline scored by the same rule (`brain.evalhf`: BLiMP-fast 0.7509, supplement-fast 0.616); his chosen-versus-rejected replies (`brain.prefeval`); SQuAD 2.0 F1 and abstention with look-up (L1) | Standard, cheap and comparable with published baselines; J1 asks whether his judgment, not just his wording, is in the weights; L1 whether he knows when he does not know |
+| Eval | BabyLM 2026 fast BLiMP (67 tasks) and supplement (5 tasks) minimal pairs, plus held-out loss; the organisers' GPT-2 baseline scored by the same rule (`brain.evalhf`: BLiMP-fast 0.7509, supplement-fast 0.616); his chosen-versus-rejected replies (`brain.prefeval`); SQuAD 2.0 F1 and abstention with look-up (`brain.lookup_eval`, L1) | Standard, cheap and comparable with published baselines; J1 asks whether his judgment, not just his wording, is in the weights; L1 whether he knows when he does not know |
 
 ### Stage 2 turn protocol (`brain/dialog.py`)
 
@@ -88,7 +89,7 @@ the chain runs J1 with the stage-1, stage-2 and preference checkpoints side by s
 logs hold counts and scores only; his conversations and the weights trained on them stay
 on his machine.
 
-### Knowing like a person: the look-up stage (`brain/lookup_data.py`)
+### Knowing like a person: the look-up stage (`brain/lookup_data.py`, `brain/lookup_eval.py`)
 
 No teacher model is needed. SQuAD 2.0 (Rajpurkar, Jia and Liang 2018) has about 130,000
 questions written about Wikipedia paragraphs, a third of them written to look answerable
@@ -110,6 +111,14 @@ scoring. The module also holds the frozen L1 scoring: the official SQuAD 2.0 ans
 normalisation, exact match and F1, and `abstained`. `brain.dialog build` turns the
 records into masked token files, so only his look-up, query and reply are trained.
 
+`brain.lookup_eval` is the runtime that scores a checkpoint: for each dev question it
+prompts `<|user|>question<|mv2|>`, decodes greedily, and when the brain asks to look
+something up it appends the prepared result (oracle retrieval) and lets him answer. It
+reports how often he looks up, F1 against always saying "I don't know", F1 on answerable
+questions, how often he abstains when the result does not say and when nothing was found,
+and whether each pre-registered prediction (L1, P1-P5) holds. Prompts of equal length are
+decoded together, which gives the same answers as one at a time.
+
 ### Exporting for the gate (`brain/gguf_export.py`)
 
 `python -m brain.gguf_export --ckpt RUN/best.pt --tokenizer DATA/tokenizer.json --out X.gguf`
@@ -125,7 +134,7 @@ adjacent-pair rotary layout (a unit test checks the attention scores are identic
 1. **Stage 1, language (now):** pretrain from scratch on the BabyLM corpus. Datasets are built on Inspiron/Tango CPUs, tiny experiments run on the Dell's GTX 1050, and the full run (S1) uses the Blade's RTX 3070 beside the live brain, yielding the card to the nightly own_cycle.
 2. **Stage 2, himself:** continue from S1 (`--init-from`) on MV2's own conversations, kept on his machines (`brain.dialog`, masked loss), plus dialogues written and graded by his Claude teacher pool. A GPT-BERT-style mixed causal/masked objective is a candidate.
 3. **Preference stage, his judgment (built, waiting for S2):** learn from his chosen and rejected replies together (`brain.orpo`), measured by J1.
-4. **Stage 3, knowing like a person (data built, L1 pre-registered):** the `<|lookup|>` protocol and "I don't know" from SQuAD 2.0 (`brain.lookup_data`), measured by L1; then the same against his real memory index.
+4. **Stage 3, knowing like a person (data, runtime and chain step built; L1 runs after S1):** the `<|lookup|>` protocol and "I don't know" from SQuAD 2.0 (`brain.lookup_data`, `brain.lookup_eval`), measured by L1 and first rehearsed at 17M by L1p; then the same against his real memory index.
 5. **Gate:** export to GGUF, load into Ollama and run own_gate (which already has a look-up loop for this protocol) against `mv2-own`. It replaces the Qwen-based brain only if it honestly wins.
 
 ## Use
@@ -153,6 +162,8 @@ python -m brain.lookup_data build --train SQUAD/train-v2.0.json --dev SQUAD/dev-
 python -m brain.dialog build LOOKUP/train.jsonl --tokenizer DATA/tokenizer.json --out DATA3 --version squad-lookup-v1
 python -m brain.train --config configs/l1-lookup-100m.json --data DATA3 --out RUNS/l1 \
     --init-from RUNS/base/best.pt                                                       # look-up stage (L1)
+python -m brain.lookup_eval LOOKUP/dev.jsonl --tokenizer DATA/tokenizer.json \
+    --ckpt RUNS/l1/best.pt --device cuda --out L1.json                                  # score L1 on SQuAD 2.0 dev
 python -m brain.evalmp --ckpt RUNS/base/best.pt --tokenizer DATA/tokenizer.json --evals EVALS
 python -m brain.evalhf --model BabyLM-community/babylm-baseline-100m-gpt2 --evals EVALS   # baseline, same rule
 python -m brain.sample --ckpt RUNS/base/best.pt --tokenizer DATA/tokenizer.json
@@ -161,8 +172,8 @@ python -m brain.export_hf --ckpt RUNS/base/best.pt --tokenizer DATA/tokenizer.js
 python -m unittest discover -p "test_*.py"
 ```
 
-`scripts/blade_chain.sh` (WSL on the Blade), `scripts/dell_e1.ps1` and
-`scripts/dell_e2.ps1` (Windows on the Dell) wrap these in detached, restartable runs.
+`scripts/blade_chain.sh` (WSL on the Blade), `scripts/dell_e1.ps1`, `scripts/dell_e2.ps1`
+and `scripts/dell_l1p.ps1` (Windows on the Dell) wrap these in detached, restartable runs.
 While they wait for data they call
 `brain.fetch`, which copies the dataset from Inspiron only after Inspiron's build has
 written `exit 0`, checks every sha256 against the manifest, and moves the files into

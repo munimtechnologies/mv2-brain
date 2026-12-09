@@ -2,6 +2,48 @@
 
 Newest first. Each run of MV2's own-brain work reads this before doing anything.
 
+## 2026-12-09 (06Z): v0.1.11-0.1.12, E2 graded (Muon wins on fresh data), the look-up stage's runtime and a 17M pilot
+
+- **v0.1.9 and v0.1.10 reached GitHub** (commits 102804f and 55f932c, both passed their tests): L1's
+  pre-registration and `brain.lookup_data`.
+- **E2 finished and is graded** (the Dell, 00:20-05:12Z, all four arms under the frozen budget).
+  Muon beats AdamW on fresh text by **0.1785 nats** (3.4284 against 3.6069, P1), grammar is not
+  hurt (BLiMP-fast 0.6721 against 0.6672, P3), nine passes over a 2M-token slice cost AdamW 0.82
+  nats (P4), and **P2 failed with the sign reversed**: on the repeated slice Muon was worse
+  (4.5113 against 4.4238), because it fits the slice faster (training loss 1.44 against 2.15) and
+  generalises worse. Speed cost 1.5%. By the frozen rule the next full Blade run uses Muon. Arm A
+  reproduced E1's arm A digit for digit. One seed, 17M, untuned learning rate; an engineering
+  decision, not a discovery (EXPERIMENTS.md).
+- **S1 is nearly done.** The chain log shows session ends at step 14,124 (925.6M tokens, best
+  validation loss 2.6392) and step 16,219 (1,062.9M, 2.6359), then a session from 23:50Z with 3,617
+  of 19,836 steps left (about 5.7 GPU-hours). The loss is flattening, not rising. The card was
+  still 97% busy at 05:20Z. Its four grades come when `summary.json` says done.
+- **`brain/lookup_eval.py` (v0.1.12): L1's runtime and scorer**, written before anything is scored.
+  For each SQuAD 2.0 dev question: prompt, greedy decoding (at most 64 tokens, stop at
+  `<|result|>` or `<|endoftext|>`), the prepared result appended if he asked to look up, his reply
+  decoded, abstention detected by the frozen pattern, official SQuAD 2.0 EM and F1. It reports the
+  look-up rate, F1 against the always-abstain baseline, answerable F1, abstention on unanswerable
+  and on `nothing found`, and the P1-P5 verdicts. Equal-length prompts are decoded together, which
+  gives the same answer as one at a time (a test checks that), so 12,000 questions take minutes.
+  Tests (`test_lookup_eval.py`) use a scripted stand-in brain that follows the protocol, so the
+  whole flow (look up, answer from the result, abstain on silent text, abstain on `nothing found`)
+  is checked without any real weights. Clarifications of details the frozen text left open are
+  dated in EXPERIMENTS.md.
+- **Blade chain** (`scripts/blade_chain.sh`): after S1's scores it builds the look-up data, trains L1
+  (`configs/l1-lookup-100m.json`, about 40 minutes) and scores it on the whole dev set, all best
+  effort so nothing here can block S2. It publishes `reports/l1-eval.json` (public data, public
+  weights).
+- **L1p, a 17M pilot and a rehearsal, pre-registered and built** (`configs/l1p-17m.json`,
+  `scripts/dell_l1p.ps1`). The Dell's idle GTX 1050 runs the whole L1 pipeline on real files from
+  E2's best small arm: build, train one pass, score the starting weights and the result. A fault
+  found there costs minutes instead of Blade hours, and the result shows how much of the look-up
+  behaviour a 17M brain that read 20M tokens picks up.
+- **Sealed job** `own-brain-squad-lookup-v1` was still waiting for memory at 05:20Z (all machines
+  short of free RAM); the pilot builds the same data itself.
+
+Next: S1's grade when `summary.json` says done; the pilot's numbers; L1's score on the Blade; then
+S2, J1, PS1.
+
 ## 2026-12-09 (00Z): v0.1.9-0.1.10, the look-up stage gets its data without a teacher; L1 pre-registered
 
 - **v0.1.7 and v0.1.8 reached GitHub** (commits 7ceccf9 and c2d796d, both passed their tests):
