@@ -1,0 +1,7 @@
+{
+ "note": "L1 (EXPERIMENTS.md): the look-up stage on public data only. Starts from S1's best.pt (--init-from, only once S1's summary.json says done) and trains on squad-lookup-v1 (brain.lookup_data, then brain.dialog build with the stage-1 tokenizer; the mask trains only his look-up decision, query and reply). The model section must stay identical to configs/base-100m.json. One pass, steps of 2 x 1024 x 8 = 16,384 tokens, lr 1e-4 with cosine decay to 1e-5; best.pt is the evaluation point with the lowest masked loss on the build's own 2% held-out conversations, never on SQuAD dev.",
+ "model": {"vocab_size": 16384, "d_model": 768, "n_layer": 12, "n_head": 12, "n_loop": 1, "ctx": 1024},
+ "train": {"batch_size": 2, "block": 1024, "accum": 8, "lr": 0.0001, "min_lr_ratio": 0.1, "warmup_steps": 30,
+           "epochs": 1, "eval_every": 100, "eval_batches": 40, "eval_at_start": 1, "log_every": 10,
+           "ckpt_minutes": 10, "seed": 1337}
+}
