@@ -2,6 +2,43 @@
 
 Newest first. Each run of MV2's own-brain work reads this before doing anything.
 
+## 2026-12-09 (00Z): v0.1.9-0.1.10, the look-up stage gets its data without a teacher; L1 pre-registered
+
+- **v0.1.7 and v0.1.8 reached GitHub** (commits 7ceccf9 and c2d796d, both passed their tests):
+  E2's pre-registration and its Muon code.
+- **E2 has not started.** The 12-08 16:53Z agent session that was to start it on the Dell had no
+  access to the machines' thread tools and, by its own rule, stopped without touching anything.
+  At 23:57Z the Dell's GTX 1050 was idle. Re-filed; the Dell part no longer depends on those tools
+  (the agent sits on the Dell itself).
+- **S1** was training again after the quiet window (the Blade's card 97% busy, 6.97 GB at 23:57Z);
+  the step was not collected.
+- **The S1 reference is reproduced.** The sealed CPU job scoring the organisers' GPT-2 baseline,
+  which had waited in the queue, ran on the Dell (13:07-14:06Z) from a fresh clone and fresh
+  installs and gave the same numbers to every printed digit: BLiMP-fast 0.7509, supplement-fast
+  0.616, 98,425,344 parameters.
+- **Stage 3 unblocked: `brain/lookup_data.py`.** Stage 3 (look things up, say "I don't know") was
+  waiting for teacher-written dialogues, which the shared Claude pool cannot afford right now. SQuAD
+  2.0 (CC BY-SA 4.0) already has what is needed: about 130,000 questions with their source
+  paragraphs, a third of them written to look answerable but not answered there. Each question
+  becomes one conversation in the turn protocol: question, his look-up, what came back (up to 3
+  sentences of the paragraph, at most 600 characters, like his runtime), his reply. Three kinds:
+  answer, unanswerable (the result is related text from the same paragraph that does not say; he
+  says he does not know), and not-found (10% of answerable questions get `nothing found`; he says he
+  does not know). It also holds the frozen scoring: official SQuAD 2.0 F1/EM and `abstained`.
+  12 tests in `test_lookup_data.py`, including that `brain.dialog` reads the records and masks only
+  his look-up, query and reply.
+- **L1 pre-registered** (EXPERIMENTS.md) before the real data was built: from S1, one pass over
+  the look-up set (`configs/l1-lookup-100m.json`), scored on SQuAD dev with oracle retrieval.
+  Five predictions: look-up rate >= 0.95, F1 at least 0.05 over always-abstaining, answerable F1
+  >= 0.30, abstains on >= 60% of unanswerable and >= 90% of not-found questions. Public data and
+  public-text weights only, so all of L1 can be published.
+- **Sealed job** `own-brain-squad-lookup-v1`: fetches SQuAD 2.0, runs the tests, builds the set and
+  reports its counts and hashes (CPU only, no private data).
+
+Next: E2's grade when the Dell finishes; the look-up set's counts; `brain/lookup_eval.py` (the L1
+runtime, written before any scoring) and the chain step that builds and trains L1 after S1; S1's
+four grades when it is done; then S2, J1, PS1.
+
 ## 2026-12-08 (15Z): v0.1.7-0.1.8, S1's reference re-scored, S1 about half done, E2 (Muon vs AdamW on fresh and repeated data) built and pre-registered
 
 - **v0.1.5 and v0.1.6 reached GitHub** (commits 028796b and 7c06a8b, both passed their tests).

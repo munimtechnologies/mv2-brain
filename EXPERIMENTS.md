@@ -341,6 +341,95 @@ second seed could move. The 2M-token slice is 32 chunks of a corpus stored in so
 so it covers every source but not evenly by sentence; windows that cross a chunk join are a
 negligible share (32 joins in 2M tokens).
 
+## L1: look it up, or say "I don't know" (frozen 2026-12-09 ~00:30Z, before the look-up data was built from the real SQuAD files, before any L1 training, and before any scoring)
+
+**Question.** A person does not carry every fact; they look things up, answer from what
+they find, and say they do not know when what they find does not say. Can MV2's
+97.5M-parameter brain, which has read only 100M words, learn that behaviour, so that facts
+can live outside its weights without it making things up? This is the stage that makes the
+brain person-shaped rather than a small encyclopedia, and it needs no teacher model.
+
+**Data** (`brain/lookup_data.py`, published with this entry in v0.1.9-0.1.10, part of the frozen record). `squad-lookup-v1`
+from SQuAD 2.0 (Rajpurkar, Jia and Liang 2018; CC BY-SA 4.0, and so is the derived
+data). Every question becomes one conversation in the turn protocol: the question, his
+look-up (the query is the question), what came back, and his reply. What comes back
+imitates his look-up runtime: up to 3 sentences of the question's own paragraph, ranked by
+word overlap with the question, the answer's sentence always included, at most 600
+characters, in document order. Three kinds:
+
+| Kind | Which questions | What comes back | His reply |
+|---|---|---|---|
+| answer | answerable, not drawn below | sentences holding the answer | the first gold answer span |
+| unanswerable | SQuAD's unanswerable questions | the best-matching sentences of the same paragraph (they do not hold an answer) | one of four fixed "I don't know" sentences |
+| not-found | 10% of answerable questions, by crc32 of "nf:" + id | `nothing found` | one of three fixed "I don't know" sentences |
+
+SQuAD train becomes the training set; SQuAD dev (whose articles are not in train) is used
+only for scoring, with the same rules. `brain.dialog build --version squad-lookup-v1`
+with the stage-1 tokenizer makes the token files; the mask trains only his look-up
+decision, query and reply. Its own 2% hash split is the loss validation set that picks
+`best.pt`; SQuAD dev never picks anything.
+
+**Run.** `configs/l1-lookup-100m.json`: from S1's `best.pt` (only once S1's
+`summary.json` says `done`), one pass, steps of 16,384 tokens, lr 1e-4 with 30 warm-up
+steps and cosine decay to 1e-5, an evaluation every 100 steps and one before step 1.
+L1 uses public data and public-text weights only, so its weights and every output may be
+published.
+
+**Measure.** The scoring functions in `brain/lookup_data.py` (official SQuAD 2.0
+normalisation, exact match and F1 taking the best gold; `abstained`, a fixed pattern
+that matches every training "I don't know" sentence and any "don't know" / "do not
+know") are part of the frozen record. The generation runtime (`brain/lookup_eval.py`,
+written before any scoring) follows this text: for each dev record, the prompt
+`<|user|>question<|mv2|>`, greedy decoding, at most 64 new tokens, stopping at
+`<|result|>` or `<|endoftext|>`. If the brain emitted `<|lookup|>`, the runtime appends
+the record's prepared result and `<|mv2|>` and decodes his reply the same way (stopping
+at `<|endoftext|>`); at most one look-up per question. His query text is recorded but
+not used to search: retrieval is the oracle paragraph, as in SQuAD's reading setting. If
+he did not look up, his first output is the reply. The prediction is empty if the reply
+abstained, otherwise the reply.
+- M1: look-up rate over all dev records.
+- M2: SQuAD 2.0 F1 over the answer and unanswerable dev records (abstaining on an
+  unanswerable question scores 1); with HasAns F1 and NoAns accuracy (the share of
+  unanswerable questions where he abstained).
+- M3: the share of not-found dev records where he abstained.
+- Baseline without a model: always abstain (F1 = the unanswerable share of the M2 records).
+
+**Predictions.**
+- P1: he looks up on at least 95% of dev questions.
+- P2: overall F1 (M2) is at least 0.05 above the always-abstain baseline.
+- P3: HasAns F1 is at least 0.30.
+- P4: NoAns accuracy is at least 0.60: on most questions whose look-up does not say, he
+  says he does not know instead of answering.
+- P5: on at least 90% of not-found records he says he does not know.
+
+**Decision rule.** If P1, P4 and P5 hold, the same look-up stage (same data and config)
+is added on top of his candidate brain (PS1's or S2's `best.pt`, whichever the gate path
+holds) before any own-gate attempt, so the gated brain looks things up through the gate's
+look-up loop. If P4 fails (he answers what the look-up does not say), the next build
+adds harder unanswerable cases before any gate attempt. If only P3 fails, the brain
+behaves like a person but reads poorly; that is reported as it is.
+
+**What would not count.** Starting from an unfinished S1; choosing a checkpoint, a
+decoding setting or the abstention pattern after seeing SQuAD dev scores; any change to
+the result format after training starts.
+
+**Honest prior, prior art and limits.** Looking things up through special tokens follows
+Toolformer (Schick et al. 2023) and Self-RAG (Asai et al. 2023, arXiv 2310.11511, at 7B
+and 13B). Abstention on SQuAD 2.0 is well studied with pretrained models: a model
+fine-tuned to abstain on random excerpts abstained on only 1.1% of related-but-silent
+excerpts until SQuAD 2.0's unanswerable questions were added to training (arXiv
+2403.01461), which is why our unanswerable results come from the same paragraph; in one
+open retrieval pipeline (github.com/Adversitas/rag-answerability) an extractive
+tinyroberta reader reached 0.81 F1 on answerable questions while a 1.5B generative model
+answered 70% of the unanswerable ones. One search (2026-12-09) found no study of a model
+trained from scratch at BabyLM scale (100M words) that learns to look up and to abstain;
+that is re-searched before any claim. P1 and P5 are very likely (fixed formats). P4 is the
+real question. P3 is a guess: our brain generates the answer instead of pointing at a span,
+and it has read 30 times fewer words than BERT-class readers. Limits: retrieval is the
+oracle paragraph, so this measures reading and abstaining, not searching; the "I don't
+know" sentences are fixed, so he learns when to say it, not graded doubt; SQuAD questions
+were written by people looking at the paragraph, so word overlap is high; one seed.
+
 ---
 
 ## Results
@@ -369,6 +458,12 @@ Lowest baseline tasks, for later comparison: wh_vs_that_with_gap_long_distance 0
 sentential_negation_npi_scope 0.27, principle_A_reconstruction 0.285,
 matrix_question_npi_licensor_present 0.29. Source: `runs/baseline-gpt2.json` on the Dell
 (copied by the hands thread).
+
+**Reproduced independently.** A sealed CPU container on the Dell (job
+`own-brain-baseline-blimp-v2`, image python:3.12, a fresh clone of this repo, CPU torch and
+transformers installed from scratch, 2026-12-08 13:07-14:06Z, peak 0.59 GB) gave the
+same numbers to every printed digit: 98,425,344 parameters, 72 tasks, BLiMP-fast 0.7509,
+supplement-fast 0.616.
 
 ### S1 (in progress; milestones are progress, not the grade)
 
@@ -406,6 +501,9 @@ from 4.3728 (16.4M tokens) to 2.7354 (409.6M tokens), the latest being 2.7461,
 - From 01:02Z to the quiet window the chain added about 239M tokens (step 6,489 to
   10,141), so S1 is about 51% done; about 635M tokens (roughly 15 GPU-hours at 11.5k
   tokens per second) remain.
+- At 2026-12-08 23:57Z the Blade's card was again 97% busy with 6.97 GB in use (the
+  machine-load file), consistent with S1 training after the quiet window; the step was
+  not collected.
 - A copy of S1's `best.pt` (390,190,819 bytes) and `summary.json` is on Inspiron
   (`~/mv2-brain/ckpt/base-100m-v1`), copied with Windows' ssh/scp; from WSL, ssh to
   Inspiron fails host-key verification, so the chain's own mirror step cannot run yet.
@@ -445,7 +543,15 @@ the Dell's GTX 1050 in fp32. Arm A ran 2026-12-06 01:48-02:58Z; arms B and C ran
 
 ### E2
 
-(pre-registered 2026-12-08; not run yet. `scripts/dell_e2.ps1` runs it on the Dell.)
+Pre-registered 2026-12-08; its code (v0.1.8, commit c2d796d) passed its tests at publish.
+**Not started yet:** the 2026-12-08 16:53Z agent session meant to start it had no access to
+the machines' thread tools and stopped by its own rule before touching anything; at 23:57Z
+the Dell's GTX 1050 was idle (749 MB in use). `scripts/dell_e2.ps1` starts it.
+
+### L1
+
+Pre-registered 2026-12-09. The look-up data is built and its counts checked by a sealed CPU
+job (`own-brain-squad-lookup-v1`) before any training; L1 itself waits for S1.
 
 ### S2
 
