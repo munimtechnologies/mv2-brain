@@ -3,12 +3,13 @@
 #
 # MV2's brain on the Blade (WSL Ubuntu, as root): wait for the data, measure B1, train
 # S1 (configs/base-100m.json) in polite sessions until it is done, then let it talk,
-# write its GGUF, build the stage-2 set from his own turns, train S2 on it
-# (configs/stage2-100m.json), run J1, the chosen-versus-rejected eval (brain.prefeval),
-# and then train the preference stage PS1 (configs/ps1-100m.json, brain.orpo) and score
-# it with the same J1 eval. Every step is skipped when its output already exists, so
-# starting the script again always continues. Start it from Windows so the WSL VM stays
-# up exactly as long as the work runs, for example:
+# write its GGUF, train and score the look-up stage L1 on public SQuAD 2.0 data
+# (configs/l1-lookup-100m.json, brain.lookup_eval), build the stage-2 set from his own
+# turns, train S2 on it (configs/stage2-100m.json), run J1, the chosen-versus-rejected
+# eval (brain.prefeval), and then train the preference stage PS1 (configs/ps1-100m.json,
+# brain.orpo) and score it with the same J1 eval. Every step is skipped when its output
+# already exists, so starting the script again always continues. Start it from Windows so
+# the WSL VM stays up exactly as long as the work runs, for example:
 #   Start-Process -WindowStyle Hidden wsl.exe -ArgumentList '-d','Ubuntu','-u','root','--','bash','/root/mv2-brain/code/scripts/blade_chain.sh'
 # A Windows scheduled task may start it every hour: a second copy exits at once (lock).
 #
@@ -26,8 +27,8 @@
 # Privacy: his own conversations ($OWN_DATA), the stage-2 set built from them, the
 # stage-2 and preference-stage weights and anything they generate stay on this machine
 # ($ROOT/data, $ROOT/runs, $ROOT/gguf/s2, $ROOT/gguf/s3, $ROOT/private). $ROOT/reports
-# only ever gets counts, losses and scores, plus samples of the stage-1 brain (trained
-# on public text only).
+# only ever gets counts, losses and scores, plus samples of the stage-1 brain and the
+# look-up stage (both trained on public text only).
 # While it waits for data it pulls the finished dataset from Inspiron itself
 # (brain.fetch: only after Inspiron's prep.done says "exit 0", sha256-checked).
 # Everything it writes stays under $ROOT. Progress: $ROOT/chain.log and $ROOT/reports/.
@@ -42,6 +43,10 @@ RUN2=${RUN2:-$ROOT/runs/stage2-100m-v1}
 CONFIG2=${CONFIG2:-configs/stage2-100m.json}
 RUN3=${RUN3:-$ROOT/runs/ps1-100m-v1}
 CONFIG3=${CONFIG3:-configs/ps1-100m.json}
+L1_RAW=${L1_RAW:-$ROOT/data/squad-lookup-v1-jsonl}
+L1_DATA=${L1_DATA:-$ROOT/data/squad-lookup-v1}
+L1_RUN=${L1_RUN:-$ROOT/runs/l1-lookup-100m-v1}
+L1_CONFIG=${L1_CONFIG:-configs/l1-lookup-100m.json}
 SESSION_HOURS=${SESSION_HOURS:-3}
 MAX_WALL_HOURS=${MAX_WALL_HOURS:-336}
 DATA_WAIT_HOURS=${DATA_WAIT_HOURS:-36}
@@ -214,6 +219,44 @@ if run_done "$RUN"; then
     rc=$?
     [ "$rc" -eq 0 ] && date -u +%FT%TZ > "$ROOT/gguf/s1/done"
     say "S1 GGUF export exit $rc"
+  fi
+
+  # 4b. L1 (pre-registered in EXPERIMENTS.md): the look-up stage on public SQuAD 2.0 data,
+  # from S1's best weights, scored on SQuAD dev with brain.lookup_eval. Public data and
+  # public-text weights only, so everything here may be published. Best effort: nothing in
+  # this step stops the chain, and each piece is skipped when its output exists.
+  if [ ! -f "$REPORTS/l1-eval.json" ] && [ -f "$ROOT/code/brain/lookup_eval.py" ]; then
+    if [ ! -f "$L1_RAW/manifest.json" ]; then
+      "$PY" -m brain.lookup_data fetch --dest "$ROOT/data/squad2" > "$REPORTS/l1-fetch.json" 2> "$REPORTS/l1-fetch.err" \
+        && "$PY" -m brain.lookup_data build --train "$ROOT/data/squad2/train-v2.0.json" \
+             --dev "$ROOT/data/squad2/dev-v2.0.json" --out "$L1_RAW" > "$REPORTS/l1-build.json" 2> "$REPORTS/l1-build.err"
+      say "L1 data build exit $?"
+    fi
+    if [ -f "$L1_RAW/manifest.json" ] && [ ! -f "$L1_DATA/manifest.json" ]; then
+      nice -n 10 "$PY" -m brain.dialog build "$L1_RAW/train.jsonl" --tokenizer "$DATA/tokenizer.json" \
+        --out "$L1_DATA" --version squad-lookup-v1 > "$REPORTS/l1-tokens.json" 2> "$REPORTS/l1-tokens.err"
+      say "L1 token build exit $?"
+    fi
+    if [ -f "$L1_DATA/manifest.json" ]; then
+      run_sessions L1 l1 "$L1_RUN" "$L1_CONFIG" "$L1_DATA" --init-from "$RUN/best.pt"
+    fi
+    if run_done "$L1_RUN"; then
+      cp "$L1_RAW/manifest.json" "$REPORTS/l1-data-manifest.json" 2>/dev/null
+      cp "$L1_RUN/minimal_pairs.json" "$REPORTS/l1-minimal-pairs.json" 2>/dev/null
+      tries=$(cat "$REPORTS/l1-eval.tries" 2>/dev/null || echo 0)
+      if [ "$tries" -lt 3 ]; then
+        echo $((tries + 1)) > "$REPORTS/l1-eval.tries"
+        # Generation needs about 1.5 GB of the card for a quarter of an hour: not in the quiet window.
+        while own_cycle_busy || [ "$(minutes_before_quiet)" -lt 30 ]; do sleep 600; done
+        say "L1 eval starting"
+        nice -n 10 "$PY" -m brain.lookup_eval "$L1_RAW/dev.jsonl" --tokenizer "$DATA/tokenizer.json" \
+          --ckpt "$L1_RUN/best.pt" --device cuda --batch-size 16 --out "$REPORTS/l1-eval.json.part" \
+          --rows-out "$REPORTS/l1-rows.jsonl" > "$REPORTS/l1-eval.log" 2> "$REPORTS/l1-eval.err"
+        rc=$?
+        [ "$rc" -eq 0 ] && mv "$REPORTS/l1-eval.json.part" "$REPORTS/l1-eval.json"
+        say "L1 eval exit $rc"
+      fi
+    fi
   fi
 
   # 5. Stage-2 data from his own turns (private; counts only go to reports).
