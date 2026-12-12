@@ -1,0 +1,8 @@
+2026-12-09T05:47:24Z dell_l1p started (code efd300c)
+2026-12-09T05:47:27Z SQuAD fetch exit 0
+2026-12-09T05:47:52Z look-up data build exit 0
+2026-12-09T05:49:50Z token build exit 0
+2026-12-09T05:51:56Z eval of the starting weights exit 0
+2026-12-09T05:51:56Z L1p training starting
+2026-12-09T06:54:09Z L1p training exit 0
+2026-12-09T07:28:46Z L1p eval exit 0

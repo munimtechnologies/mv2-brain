@@ -2,6 +2,101 @@
 
 Newest first. Each run of MV2's own-brain work reads this before doing anything.
 
+## 2026-12-12: v0.1.13-0.1.15, S1 beats the BabyLM baseline; L1 fails and is graded; T1 (twins + replay) built and pre-registered
+
+- **The 12-09 publish never landed.** v0.1.13 and v0.1.14 were refused by the publish lane: one result
+  file (`l1p-rows.jsonl`) was over its 2 MB limit and the second commit had 61 files (limit 60). So the
+  calibration code and `scripts/dell_l1pc.ps1` never reached the machines, and L1p-c and the Blade's
+  L1 calibration never ran. Both commits are sent again now without the rows file. Six scheduled
+  agent runs for this work between 12-10 and 12-12 produced nothing (they were started on the Blade
+  and returned no output); this entry is the first since 12-09.
+- **S1 is done and graded on P1-P3** (from a read-only report of 12-10, transcribed in
+  `results/s1-l1-hands-report-2026-12-10.json`): BLiMP-fast **0.7633**, supplement-fast **0.664**,
+  against the organisers' GPT-2 baseline scored our way, 0.7509 and 0.616. P1, P2 and P3 hold. P4
+  (loss fell at every milestone) waits for the progress file, and one discrepancy is open: the scored
+  checkpoint is named as step 14,250, while the best validation loss seen on 12-08 was at step 16,219.
+  MV2's own 97.5M brain, trained on the Blade's laptop card beside his live brain, reads grammar a
+  little better than the reference of its size. Expected for a modern recipe; not a discovery.
+- **L1 (the 97.5M look-up stage) trained, scored and failed.** One pass on SQuAD 2.0 look-up
+  conversations: look-up rate 0.9994 (P1 holds), `nothing found` always gets "I don't know" (P5
+  holds), but F1 0.39 against 0.5283 for always abstaining (P2 fails), answerable F1 0.2164 (P3
+  fails), and he abstained on 54.5% of silent results and 45.7% of answering ones (P4 fails; D 0.088,
+  under the amended 0.20). Grammar fell 0.044 (BLiMP-fast 0.7633 to 0.7194), more than the 0.03
+  allowed. So the look-up stage stays off the gated brain; the next build changes the data and mixes
+  stage-1 text back in. Size helped a lot (answerable F1 0.05 to 0.22, discrimination 0.013 to 0.088
+  from the 17M pilot to 97.5M) but not enough.
+- **The amendment's order, honestly.** L1's tightened rule was written on 12-09 before L1 was scored
+  (18:18Z), but because the publish failed it becomes public only now, after the score. EXPERIMENTS.md
+  says so.
+- **T1 pre-registered and built (v0.1.15)**, the next step on the Dell's idle GTX 1050:
+  - **Twins** (`brain.lookup_data --twin-pct`, kind `missing`): the same answerable question, with the
+    answer's sentence and every sentence holding a gold answer left out of what came back; he says he
+    does not know. Twins pair with their originals, so the brain can only learn from whether the answer
+    is in the result, not from how the question is worded. It is also the most common real failure of
+    MV2's look-up: related notes that miss the fact. `--paired-dev` writes `dev-paired.jsonl`; `dev.jsonl`
+    stays byte-identical to v1.
+  - **Paired measure** (`brain.lookup_eval`): on a file with twins, the abstain rate on twins minus on
+    their originals (PD), pair counts, and with `--calibrate` how often p_abstain is higher on the twin.
+    The frozen L1 measures do not change.
+  - **Replay** (`brain.train --replay-data DIR --replay-every K`): every K-th step reads plain stage-1
+    text; the budget grows by K/(K-1) so the look-up data keeps all its steps.
+  - `scripts/dell_t1.ps1`: L1p-c first (unchanged), then the v2 data, L1p on the paired set, arm A
+    (twins) and arm B (twins + replay every 4), each scored on v1 dev and on the paired set. About 7
+    hours. Five predictions in EXPERIMENTS.md.
+  - Blade chain step 4d: L1's weights on the paired set too, so the 97.5M brain (no twins) is measured
+    the same way.
+  - Tests: `test_lookup_twins.py` (twin rule, build, pairs, PD and calibration numbers traced by hand)
+    and `test_replay.py` (schedule, budget, logs, refusals).
+- Prior work checked 12-12: training on related-but-silent excerpts (arXiv 2403.01461; Neeman et al.
+  2022), robustness to irrelevant passages (Yoran et al., arXiv 2310.01558), and CLADE (arXiv
+  2611.14355), which uses a removed-evidence edit to evaluate 7-8B models. We found no from-scratch
+  small-brain training on paired answer-removed twins; a 17M pilot is not a finding either way.
+
+Next: T1's numbers from the Dell and L1p-c's; L1's calibration and paired measure from the Blade; S1's
+P4 and the checkpoint discrepancy; S2/J1/PS1 progress; then L1b (97.5M, twins and/or replay as T1
+decides), pre-registered before it runs.
+
+## 2026-12-09 (09Z): v0.1.13-0.1.14, the look-up pilot graded; L1's rule tightened; a calibration diagnostic
+
+- **v0.1.11 and v0.1.12 reached GitHub** (commits a04d7c4 and efd300c, both passed their tests).
+- **L1p ran end to end on real files** (the Dell's GTX 1050, 05:47-07:28Z, code efd300c, every step
+  exit 0): SQuAD 2.0 fetched and turned into 129,553 training and 11,826 dev look-up conversations
+  (no article in both), token files built, the starting weights scored, one pass trained (1.01 h;
+  masked validation loss 5.18 -> 0.61, falling at every evaluation), all of dev scored (32 min). No
+  fault in the data builder, the token builder, the runtime or the script. That was the rehearsal's
+  job, and it means L1 on the Blade runs on tested code.
+- **What the 17M brain learned in one pass:** the protocol, completely (it looks up 99.99% of the
+  time and says "I don't know" to every `nothing found`), but not judgment. It said "I don't know" to
+  86.95% of the questions whose result was silent and to 85.66% of those whose result held the answer.
+  Its F1 (0.4818) is below always saying "I don't know" (0.5283). When it did answer, it was often
+  right (209 exact of 761, mostly dates and numbers). Pilot verdicts: P1, P4, P5 hold; P2, P3 fail.
+  And it lost grammar: BLiMP-fast 0.6721 -> 0.5645 (Q6 failed).
+- **The pilot found a fault in L1's decision rule.** P4 (abstain on >= 60% of silent results) can be
+  passed by abstaining on everything, and the rule would then put the look-up stage on the gated
+  brain. Amended (dated, before any L1 output was seen): the stage goes on a gated brain only if
+  discrimination D (abstain rate where silent minus where answering) is at least 0.20 and its
+  BLiMP-fast stays within 0.03 of S1's. The pilot's D was 0.013.
+- **`brain.lookup_eval` v0.1.14:** reports D (`abstain_discrimination`), and `--calibrate` adds a
+  diagnostic: the probability that his reply starts like an "I don't know" sentence, a forced answer
+  with those first tokens forbidden, the AUROC of that probability (silent against answering
+  results), forced answerable F1 and the best F1 over thresholds (SQuAD 2.0's official search, ties
+  taken together; chosen on dev, so only an upper bound). The frozen outputs do not change; tests
+  check that. Tests trace a two-choice stand-in brain by hand (softmax masses, ties, forced replies).
+- **L1p-c pre-registered** (before it runs): is the pilot's collapse a decoding effect (greedy picks
+  the one "I" that starts five of seven abstain sentences over a spread of answer tokens) or does it
+  not tell the cases apart at all? `scripts/dell_l1pc.ps1` scores the pilot again with
+  `--calibrate` (about an hour on the Dell, no training).
+- **Blade chain step 4c:** after the frozen L1 score exists, the chain scores L1 again with
+  `--calibrate` into `reports/l1-calib.json`; it never rewrites `l1-eval.json`.
+- **S1:** no new numbers. The 06Z hands report found the chain restarted at 03:02Z on v0.1.10 with a
+  new S1 session running (card 97% busy); `s1-progress.jsonl` is only rewritten when a session ends,
+  which is why it had nothing after 23:45Z. S1 needed about 5.7 GPU-hours from 23:50Z.
+- Prior work: over-abstention after "I don't know" fine-tuning is known in larger models (Cheng et
+  al. 2024; an SFT-then-DPO study traced it to an abstain-heavy mix). Nothing here is claimed new.
+
+Next: L1p-c's numbers; S1's four grades; L1's score with the amended rule and its calibration;
+then S2, J1, PS1.
+
 ## 2026-12-09 (06Z): v0.1.11-0.1.12, E2 graded (Muon wins on fresh data), the look-up stage's runtime and a 17M pilot
 
 - **v0.1.9 and v0.1.10 reached GitHub** (commits 102804f and 55f932c, both passed their tests): L1's

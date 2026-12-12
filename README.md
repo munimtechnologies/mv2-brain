@@ -24,7 +24,9 @@ for pre-registered experiments (E1 looped vs flat depth, graded: flat wins; E2 M
 AdamW on fresh and repeated data, graded: Muon wins on fresh data by 0.18 nats, loses on a
 small repeated slice; B1 Blade throughput; S1 the first full brain, training, nearly done;
 S2 his own turns; J1 chosen versus rejected; PS1 the preference stage; L1 look it up or say
-"I don't know", its runtime written; L1p a 17M pilot and rehearsal of L1). The current brain
+"I don't know", its decision rule tightened after the pilot; L1p the 17M pilot, graded: the
+pipeline works end to end, but the small brain says "I don't know" to almost everything and
+lost grammar; L1p-c, does it know more than its greedy replies show). The current brain
 stays until a new one honestly wins MV2's own gate (`own_gate`) and his self-evaluation. No
 trained weights are published yet.
 
@@ -40,7 +42,7 @@ trained weights are published yet.
 | Tokenizer | Byte-level BPE, 16,384 entries, with reserved `<|user|> <|mv2|> <|memory|> <|lookup|> <|result|>` tokens | Later stages (his conversations, memory and look-up) need no new vocabulary |
 | Memory | Activation checkpointing (`--grad-ckpt 1`), micro-batch 2 x 1024 | The Blade's card has about 4.4 GiB free while his live brain runs |
 | Facts | Looked up, not stored: the look-up stage (`brain/lookup_data.py`) teaches the brain to ask, answer from what comes back, and say "I don't know" when it does not say | A person-sized brain cannot hold the world's facts, and should not pretend to |
-| Eval | BabyLM 2026 fast BLiMP (67 tasks) and supplement (5 tasks) minimal pairs, plus held-out loss; the organisers' GPT-2 baseline scored by the same rule (`brain.evalhf`: BLiMP-fast 0.7509, supplement-fast 0.616); his chosen-versus-rejected replies (`brain.prefeval`); SQuAD 2.0 F1 and abstention with look-up (`brain.lookup_eval`, L1) | Standard, cheap and comparable with published baselines; J1 asks whether his judgment, not just his wording, is in the weights; L1 whether he knows when he does not know |
+| Eval | BabyLM 2026 fast BLiMP (67 tasks) and supplement (5 tasks) minimal pairs, plus held-out loss; the organisers' GPT-2 baseline scored by the same rule (`brain.evalhf`: BLiMP-fast 0.7509, supplement-fast 0.616); his chosen-versus-rejected replies (`brain.prefeval`); SQuAD 2.0 F1, abstention and abstention discrimination with look-up, plus a calibration diagnostic (`brain.lookup_eval`, L1) | Standard, cheap and comparable with published baselines; J1 asks whether his judgment, not just his wording, is in the weights; L1 whether he knows when he does not know |
 
 ### Stage 2 turn protocol (`brain/dialog.py`)
 
@@ -116,8 +118,17 @@ prompts `<|user|>question<|mv2|>`, decodes greedily, and when the brain asks to 
 something up it appends the prepared result (oracle retrieval) and lets him answer. It
 reports how often he looks up, F1 against always saying "I don't know", F1 on answerable
 questions, how often he abstains when the result does not say and when nothing was found,
-and whether each pre-registered prediction (L1, P1-P5) holds. Prompts of equal length are
-decoded together, which gives the same answers as one at a time.
+the **discrimination** (abstaining where the result is silent minus abstaining where it
+holds the answer; a brain that says "I don't know" to everything scores 0), and whether
+each pre-registered prediction (L1, P1-P5) holds. Prompts of equal length are decoded
+together, which gives the same answers as one at a time.
+
+`--calibrate` adds a diagnostic: for every question he looked up, the probability that his
+reply starts like one of the fixed "I don't know" sentences, and a forced answer decoded with
+those first tokens forbidden. From these it reports the AUROC of that probability for silent
+against answering results, the forced answerable F1, and the best F1 over thresholds (the
+official SQuAD 2.0 best-threshold search, ties taken together; chosen on dev, so an upper
+bound). It tells "cannot tell the cases apart" from "greedy decoding picks the safe phrase".
 
 ### Exporting for the gate (`brain/gguf_export.py`)
 
@@ -134,7 +145,7 @@ adjacent-pair rotary layout (a unit test checks the attention scores are identic
 1. **Stage 1, language (now):** pretrain from scratch on the BabyLM corpus. Datasets are built on Inspiron/Tango CPUs, tiny experiments run on the Dell's GTX 1050, and the full run (S1) uses the Blade's RTX 3070 beside the live brain, yielding the card to the nightly own_cycle.
 2. **Stage 2, himself:** continue from S1 (`--init-from`) on MV2's own conversations, kept on his machines (`brain.dialog`, masked loss), plus dialogues written and graded by his Claude teacher pool. A GPT-BERT-style mixed causal/masked objective is a candidate.
 3. **Preference stage, his judgment (built, waiting for S2):** learn from his chosen and rejected replies together (`brain.orpo`), measured by J1.
-4. **Stage 3, knowing like a person (data, runtime and chain step built; L1 runs after S1):** the `<|lookup|>` protocol and "I don't know" from SQuAD 2.0 (`brain.lookup_data`, `brain.lookup_eval`), measured by L1 and first rehearsed at 17M by L1p; then the same against his real memory index.
+4. **Stage 3, knowing like a person (data, runtime and chain step built; L1 runs after S1):** the `<|lookup|>` protocol and "I don't know" from SQuAD 2.0 (`brain.lookup_data`, `brain.lookup_eval`), measured by L1 and first rehearsed at 17M by L1p (which abstained on almost everything and lost grammar, so L1 now also has to show discrimination and keep its grammar); then the same against his real memory index.
 5. **Gate:** export to GGUF, load into Ollama and run own_gate (which already has a look-up loop for this protocol) against `mv2-own`. It replaces the Qwen-based brain only if it honestly wins.
 
 ## Use
@@ -164,6 +175,7 @@ python -m brain.train --config configs/l1-lookup-100m.json --data DATA3 --out RU
     --init-from RUNS/base/best.pt                                                       # look-up stage (L1)
 python -m brain.lookup_eval LOOKUP/dev.jsonl --tokenizer DATA/tokenizer.json \
     --ckpt RUNS/l1/best.pt --device cuda --out L1.json                                  # score L1 on SQuAD 2.0 dev
+python -m brain.lookup_eval ... --calibrate --out L1-calib.json                         # + the calibration diagnostic
 python -m brain.evalmp --ckpt RUNS/base/best.pt --tokenizer DATA/tokenizer.json --evals EVALS
 python -m brain.evalhf --model BabyLM-community/babylm-baseline-100m-gpt2 --evals EVALS   # baseline, same rule
 python -m brain.sample --ckpt RUNS/base/best.pt --tokenizer DATA/tokenizer.json
@@ -172,8 +184,9 @@ python -m brain.export_hf --ckpt RUNS/base/best.pt --tokenizer DATA/tokenizer.js
 python -m unittest discover -p "test_*.py"
 ```
 
-`scripts/blade_chain.sh` (WSL on the Blade), `scripts/dell_e1.ps1`, `scripts/dell_e2.ps1`
-and `scripts/dell_l1p.ps1` (Windows on the Dell) wrap these in detached, restartable runs.
+`scripts/blade_chain.sh` (WSL on the Blade), `scripts/dell_e1.ps1`, `scripts/dell_e2.ps1`,
+`scripts/dell_l1p.ps1` and `scripts/dell_l1pc.ps1` (Windows on the Dell) wrap these in
+detached, restartable runs.
 While they wait for data they call
 `brain.fetch`, which copies the dataset from Inspiron only after Inspiron's build has
 written `exit 0`, checks every sha256 against the manifest, and moves the files into
@@ -195,5 +208,6 @@ same command continues from there. `brain.orpo` takes the same sharing flags.
 - Llama-style architecture (Touvron et al. 2023) and Karpathy's nanoGPT, which shows how small a from-scratch trainer can be.
 - llama.cpp and its GGUF format (ggml-org), whose rotary layout and q/k permutation `brain.gguf_export` follows.
 - Tool-use formats in which a model emits a query and a runtime returns the result (Toolformer, Schick et al. 2023), which the `<|lookup|>` protocol follows in a person-scale form; Self-RAG (Asai et al. 2023, arXiv:2310.11511), which trains retrieval and critique tokens at 7B and 13B.
-- SQuAD 2.0 (Rajpurkar, Jia and Liang 2018; CC BY-SA 4.0), the source of the look-up stage's data and its official scoring rules; "Answerability in Retrieval-Augmented Open-Domain Question Answering" (arXiv:2403.01461), which showed that abstention learned on random text fails on related text and that SQuAD 2.0's unanswerable questions fix it.
+- SQuAD 2.0 (Rajpurkar, Jia and Liang 2018; CC BY-SA 4.0), the source of the look-up stage's data and its official scoring rules, including the best-threshold search on a no-answer probability that `--calibrate` follows; "Answerability in Retrieval-Augmented Open-Domain Question Answering" (arXiv:2403.01461), which showed that abstention learned on random text fails on related text and that SQuAD 2.0's unanswerable questions fix it.
+- Over-abstention after "I don't know" fine-tuning (Cheng et al. 2024, "Can AI assistants know what they don't know?"; github.com/manojrevenkar12-web/llm-abstention-tuning, which traced it to an abstain-heavy training mix), which the L1p pilot ran into at 17M.
 - ORPO (Hong et al. 2024, arXiv:2403.07691), which showed that fine-tuning on chosen replies alone also raises the likelihood of rejected ones, and whose odds-ratio loss `brain.orpo` follows; J1 tests whether that holds for a person's own preferences. DPO (Rafailov et al. 2023) is the other loss in this family.

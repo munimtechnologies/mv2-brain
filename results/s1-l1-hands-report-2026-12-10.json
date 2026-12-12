@@ -1,0 +1,31 @@
+{
+ "what": "Numbers for S1 and L1 as read on the Blade (WSL, /root/mv2-brain/reports) by a read-only agent thread and reported on 2026-12-10 09:12Z. Transcribed from that report; the report files themselves (s1-summary.json, s1-progress.jsonl, s1-minimal-pairs.json, l1-summary.json, l1-minimal-pairs.json, l1-eval.json, l1-data-manifest.json) are to be copied into results/ when the next agent thread collects them. Public data and public-text weights only.",
+ "collected_utc": "2026-12-10T09:12:41Z",
+ "s1": {
+  "minimal_pairs_file": {"step": 14250, "tokens": 933888000, "blimp_macro": 0.7633, "supplement_macro": 0.664},
+  "summary": {"blimp_fast": 0.7633, "supplement_fast": 0.664, "note": "the report says these equal the minimal-pairs file; the summary's status, step and best_val_loss were not transcribed"},
+  "reference_rescored": {"model": "BabyLM-community/babylm-baseline-100m-gpt2", "blimp_fast": 0.7509, "supplement_fast": 0.616}
+ },
+ "l1": {
+  "summary": {"status": "done", "step": 1085, "total_steps": 1085, "tokens": 17776640, "best_val_loss": 0.2798,
+              "val_loss_at_start": 4.4347, "blimp_fast": 0.7194, "supplement_fast": 0.644, "session_hours": 0.533, "peak_gb": 3.36},
+  "minimal_pairs": {"blimp_macro": 0.7194, "supplement_macro": 0.644},
+  "eval": {
+   "created_utc": "2026-12-09T18:18:40Z",
+   "metrics": {"records": 11826, "kinds": {"not-found": 573, "answer": 5308, "unanswerable": 5945},
+               "M1_lookup_rate": 0.9994, "M2_f1": 0.39, "M2_em": 0.3715, "HasAns_f1": 0.2164, "HasAns_em": 0.1773,
+               "NoAns_accuracy": 0.545, "answerable_abstain_rate": 0.4572, "M3_not_found_abstain": 1.0,
+               "baseline_always_abstain_f1": 0.5283},
+   "predictions": {"P1": {"value": 0.9994, "threshold": 0.95, "holds": true},
+                   "P2": {"value": -0.1383, "threshold": 0.05, "holds": false},
+                   "P3": {"value": 0.2164, "threshold": 0.3, "holds": false},
+                   "P4": {"value": 0.545, "threshold": 0.6, "holds": false},
+                   "P5": {"value": 1.0, "threshold": 0.9, "holds": true}}
+  },
+  "derived": {"abstain_discrimination_D": 0.0878, "D_rule": "NoAns_accuracy - answerable_abstain_rate = 0.545 - 0.4572",
+              "grammar_drop_vs_s1": -0.0439, "grammar_rule": "0.7194 - 0.7633"},
+  "data_manifest": {"dev_kinds": {"not-found": 573, "answer": 5308, "unanswerable": 5945}, "dev_articles_also_in_train": 0},
+  "calibration": "reports/l1-calib.json did not exist yet (the calibration step needs code v0.1.14 or later, which had not reached GitHub)"
+ },
+ "blade_at_collection": {"chain_processes": "none running", "gpu": "100% utilisation, 7968 of 8192 MiB (not identified; likely the nightly own_cycle in its window)"}
+}

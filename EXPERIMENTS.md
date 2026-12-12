@@ -448,6 +448,37 @@ change no prediction, threshold, measure or decision rule.*
 5. The Blade chain runs L1 right after S1's own scores and before S2 (best effort: a failing L1
    step never blocks S2), and scores `best.pt` once, in fp32, on all of SQuAD 2.0 dev.
 
+*Amendment, 2026-12-09 (v0.1.13-0.1.14), written after reading the L1p pilot's scores (below) and
+without having seen any output of L1. The Blade chain may already have trained and scored L1 when
+this lands; the time `reports/l1-eval.json` was written (its `created_utc`) is collected and
+reported beside this amendment so the order is on record. Predictions P1-P5, the measures, the
+thresholds and the runtime are unchanged; only the decision rule is tightened.*
+1. **Why.** The pilot passed P4 (NoAns accuracy 0.8695) while also saying "I don't know" to 0.8566
+   of the questions its look-up did answer: it told the two kinds apart by 1.3 points. P4 as
+   written is passed by a brain that abstains on everything, and the rule above would then put the
+   look-up stage on the gated brain. That is a fault in the rule, which the pilot was there to find.
+2. **New measure D** (`abstain_discrimination` in `brain.lookup_eval`'s metrics): NoAns accuracy
+   minus the abstain rate on answerable dev questions.
+3. **Decision rule, as amended.** The look-up stage is added on top of the candidate brain before
+   a gate attempt only if P1, P4 and P5 hold **and D >= 0.20 and grammar is kept** (BLiMP-fast macro
+   of L1's `best.pt`, from its `summary.json` or `minimal_pairs.json`, no more than 0.03 below S1's).
+   If D < 0.20 it is treated as P4 failing (the next build changes the data before any gate
+   attempt). If grammar is not kept, the next look-up build mixes stage-1 text back in before it
+   goes on a gated brain (the same remedy as S2's P3). The 0.20 bar is a modest one (one in five
+   more abstentions where the look-up is silent than where it holds the answer) and was set from
+   the pilot only.
+4. **Diagnostic, not graded:** the chain also scores L1's `best.pt` with `--calibrate` (step 4c,
+   `reports/l1-calib.json`, the L1p-c measures below), after and apart from the frozen
+   `l1-eval.json`, which it never rewrites.
+
+*Note on the order, 2026-12-12.* The amendment above was written in the agent run of 2026-12-09
+08:47Z, from the pilot's scores and before L1 was scored (`l1-eval.json` says `created_utc`
+2026-12-09T18:18:40Z). It did not reach GitHub then: that run's publish was refused (one result
+file was over the 2 MB limit and its second commit had 61 files, one over the limit). It is
+published unchanged in v0.1.13 on 2026-12-12, after L1's scores were known. The order is therefore
+recorded in the run's own files and the run log, not in a public commit before the score; we say
+so rather than claim more.
+
 ## L1p: a 17M pilot of the look-up stage, and the rehearsal of L1's pipeline (frozen 2026-12-09 ~06:00Z, before the look-up data is built on the Dell, before any L1p training and before anything is scored)
 
 **Question.** (1) Does L1's whole pipeline (fetch SQuAD, build the conversations, build the
@@ -490,6 +521,125 @@ early, but with 20M tokens of reading its answers may often be the wrong span. Q
 One seed, one pass; the pilot says nothing about the 97.5M brain beyond a first look at how much
 the protocol itself costs to learn.
 
+## L1p-c: does the pilot know more than its greedy replies show? (frozen 2026-12-09, after L1p's scores and before any calibration pass has run)
+
+**Question.** The L1p pilot said "I don't know" to 86.95% of unanswerable and 85.66% of answerable
+questions. Two readings fit that. (a) It cannot tell from the result whether the answer is there.
+(b) It leans one way or the other, but greedy decoding takes the single most likely first token,
+and five of the seven fixed "I don't know" sentences start with the same word ("I"), while an answer
+spreads its probability over many possible first tokens; so the abstention can win even when it is
+not what the brain mostly expects. The two readings call for different next steps (more reading
+and harder data, against a decision threshold), and the same question will be asked of L1.
+
+**Method** (`brain.lookup_eval --calibrate`, v0.1.14; `scripts/dell_l1pc.ps1`). L1p's `best.pt` on
+all of SQuAD 2.0 dev, the frozen runtime unchanged, plus for every record he looked up: p_abstain,
+the probability his reply's first token is one that starts a training "I don't know" sentence
+(softmax over the whole vocabulary after `<|mv2|>`), and the forced answer, a second greedy reply
+with those first tokens forbidden at the first step only. Measures: AUROC of p_abstain for
+unanswerable against answerable records (and for not-found against answerable); forced HasAns F1;
+the share of unanswerable records where the forced reply still says it does not know; and the best
+M2 F1 over thresholds on p_abstain (answer with the forced answer when p_abstain is at most the
+threshold), the official SQuAD 2.0 best-threshold search with equal values taken together. The
+threshold is chosen on dev, so that last number is an upper bound, never a grade.
+
+**Reading guide** (written before the pass; nothing about S1, L1, S2 or the gate depends on it).
+- C1: AUROC unanswerable-vs-answerable >= 0.60, i.e. reading (b) holds at least in part. Prior: a
+  coin flip; the greedy rates differ by only 1.3 points, but greedy hides any ranking under them.
+- C2: forced HasAns F1 >= 0.20. Prior: more likely than not; when the pilot did answer (761
+  questions) its mean F1 was about 0.33 and 27.5% were exact, though those were the questions it
+  was surest of.
+- C3: AUROC not-found-vs-answerable >= 0.95 (`nothing found` is easy to see). Prior: very likely.
+- C4: the best-threshold M2 F1 beats the always-abstain baseline (0.5283) by at least 0.02. Prior:
+  likely if C1 and C2 hold.
+If C1 fails, the pilot does not tell the kinds apart at all, and only L1 at 97.5M can say whether
+size fixes that. If C1, C2 and C4 hold, the collapse is mostly a decoding effect, and the next
+look-up design pre-registers a fixed abstention threshold (chosen on the training split's
+validation records, never on dev) beside greedy decoding.
+
+**Limits.** p_abstain looks at the first token only. Forbidding those tokens also forbids answers
+that start with them; the number of answerable dev questions whose first gold answer starts with
+one is counted (`answer_golds_starting_with_a_banned_token`). One checkpoint, one seed.
+
+## T1: twins, the same question with the answer left out of what came back; and replay for grammar (frozen 2026-12-12, after L1's scores were read and before any twin data was built, any T1 training or any T1 scoring)
+
+**Question.** L1 failed its look-up predictions: the 97.5M brain said "I don't know" to 54.5% of
+SQuAD's unanswerable questions and to 45.7% of the answerable ones (D = 0.088), and it lost 0.044
+of BLiMP-fast. By the amended rule the next build changes the data and mixes stage-1 text back
+in. Which data change? SQuAD's unanswerable questions were written adversarially: the result is
+related text from the same paragraph, often with an entity of the right type, and the *question*
+differs from the answerable ones. A brain can only learn "is the answer in what came back?" from
+them indirectly. A **twin** isolates that skill: the same answerable question, with the result
+built from the same paragraph but with the answer's sentence (and every sentence holding a gold
+answer) left out. That is also the commonest real failure of MV2's look-up: it brings back related
+notes that miss the fact. So: (1) do twins teach a small brain to read whether the answer is there,
+on the same questions; (2) does that carry over to SQuAD's human-written unanswerable questions;
+(3) does replaying one step in four of stage-1 text keep the grammar?
+
+**Machine and start.** The Dell's GTX 1050 (fp32), as L1p, from the same start (E2's arm B,
+`runs/e2/B_muon_fresh/best.pt`), with L1p's exact model and optimizer settings
+(`configs/t1-17m.json` = `configs/l1p-17m.json`: one pass, steps of 32 x 256, AdamW lr 3e-4, 50
+warm-up steps, cosine to 3e-5, evaluation every 250 steps and at start, seed 1337). So the arms
+differ from L1p only in what this entry names.
+
+**Data** (`brain/lookup_data.py` v0.1.15, part of the frozen record). `squad-lookup-v2` =
+`squad-lookup-v1` plus, right after each training answer record picked by crc32("tw:" + id) % 100
+< 35, its twin (kind `missing`, id + `#missing`): the question and look-up unchanged; the result
+is up to 3 sentences of the paragraph ranked by word overlap with the question, leaving out the
+sentence the answer starts in and every sentence whose normalised text contains a normalised gold
+answer, at most 600 characters, in document order; the reply is one of the four fixed
+unanswerable sentences. A question whose paragraph has no other sentence gets no twin. Expected:
+about 27,000 twins beside 77,365 answers, 43,498 unanswerables and 8,690 not-found, so about half
+of the replies are "I don't know" (L1p: 40%). Dev is unchanged (`dev.jsonl` has no twins;
+byte-identical to v1's). `dev-paired.jsonl`: every answer record of dev that has a twin, followed
+by its twin.
+
+**Arms** (`scripts/dell_t1.ps1`).
+- **A (twins):** one pass over `squad-lookup-v2`.
+- **B (twins + replay):** the same, plus `--replay-data babylm26-strict-v1 --replay-every 4`
+  (`brain.train` v0.1.15): every 4th step is a batch of unmasked stage-1 text, and the budget grows
+  by 4/3, so the look-up data still gets exactly arm A's steps.
+- **Reference:** L1p's existing `best.pt` (trained on v1, no twins), scored on `dev-paired.jsonl`.
+
+**Measures** (`brain/lookup_eval.py` v0.1.15, part of the frozen record). On `dev.jsonl`, the frozen
+L1 measures unchanged (M1, M2, HasAns F1, NoAns accuracy, M3, D). On `dev-paired.jsonl`:
+**PD**, paired discrimination = the abstain rate on twins minus the abstain rate on their answer
+records (the same questions), with the counts of pairs where only the twin, only the answer
+record, or both abstained; and with `--calibrate`, the share of pairs where p_abstain is higher on
+the twin (ties half) and the AUROC of p_abstain, twins against answer records. Grammar: BLiMP-fast
+of each arm's `best.pt` (from its `summary.json`).
+
+**Predictions.**
+- T1 (twins teach reading): arm A's PD >= L1p's PD + 0.20.
+- T2 (it carries over to SQuAD's own unanswerables): arm A's D on `dev.jsonl` >= L1p's D (0.0129)
+  + 0.05.
+- T3 (replay keeps grammar): arm B's BLiMP-fast >= arm A's + 0.03.
+- T4 (grammar kept in absolute terms): arm B's BLiMP-fast >= 0.6421 (E2 arm B's 0.6721 minus 0.03,
+  L1p's Q6 bar).
+- T5 (replay does not cost the reading): arm B's PD >= arm A's PD - 0.05.
+
+**Decision rule.** The next 97.5M look-up stage on the Blade (L1b, pre-registered on its own
+before it runs) uses twins if T1 holds, and replay (one step in 4) if T3 and T5 hold. If T1
+fails, twins are not used and the next look-up design is the threshold route (L1p-c / L1
+calibration). If T1 holds and T2 fails, we report that twins teach the realistic miss but not
+SQuAD's adversarial questions, and L1b is graded on both files. Nothing here decides the gate.
+
+**What would not count.** An arm that stops early or sees a different number of look-up steps; any
+change to the twin rule, the share, the configuration or the replay rate after the data build;
+choosing a checkpoint with any dev file.
+
+**Honest prior and prior art.** Training on related-but-silent excerpts is what makes abstention
+hold up on related text (arXiv 2403.01461; Neeman et al. 2022 used random excerpts); RAG robustness
+work trains on mixes of relevant and irrelevant passages (Yoran et al., ICLR 2024, arXiv 2310.01558,
+which teaches the model to ignore them rather than to abstain); CLADE (arXiv 2611.14355) uses a
+"removed" edit of the evidence to *evaluate* abstention in 7-8B models. We found no work that trains
+a small brain from scratch on paired answer-removed twins and measures abstention on the same
+questions; that is re-searched before any claim, and a 17M pilot is not a finding. T1 is more likely
+than not (the twins train exactly what PD measures; the risk is that a 17M brain reads too poorly
+to tell, as L1p's 0.05 HasAns F1 suggests). T2 is a coin flip at best: SQuAD's unanswerable results
+usually hold a plausible entity, which a twin's result also may, but the questions differ. T3 is
+likely (replay is the standard remedy for forgetting); T4 is a coin flip; T5 is likely. One seed per
+arm; with about 5,000 pairs, a PD difference of 0.02 is within noise.
+
 ---
 
 ## Results
@@ -525,50 +675,33 @@ transformers installed from scratch, 2026-12-08 13:07-14:06Z, peak 0.59 GB) gave
 same numbers to every printed digit: 98,425,344 parameters, 72 tasks, BLiMP-fast 0.7509,
 supplement-fast 0.616.
 
-### S1 (in progress; milestones are progress, not the grade)
+### S1 (graded 2026-12-12 on P1-P3; P4 waits for the progress file)
 
-| When (UTC) | Session | Tokens seen | Best validation loss |
+S1 finished on the Blade on 2026-12-09 (the chain went on to train L1 from its `best.pt`, which it
+does only once `summary.json` says `done`). Numbers from a read-only agent thread on 2026-12-10,
+transcribed in `results/s1-l1-hands-report-2026-12-10.json`; the report files themselves are to be
+copied into `results/` next.
+
+| | MV2's S1 (97.5M, 1.3B tokens) | Organisers' GPT-2 baseline, re-scored by us | Bar |
 |---|---|---|---|
-| 2026-12-05 22:43 | 2 (3.0 h) | 124.3M of 1,300M | 3.0161 |
-| 2026-12-05 23:03 | 3 (0.24 h, gave the card back) | 134.3M | 2.9744 |
-| 2026-12-06 00:56 | 4 (1.78 h, gave the card back) | 215.0M | 2.8528 |
-| 2026-12-06 04:33 | 8 (1.90 h, gave the card back) | 298.2M | 2.7921 |
-| 2026-12-06 07:31 | 9 (2.87 h, stopped before the quiet window) | 425.3M | 2.7354 |
-| 2026-12-08 ~12:15 | after the 01:02Z restart; paused in the 08-13Z quiet window | step 10,141 = 664.6M | not collected |
-| 2026-12-08 20:39 | session ended exit 0 | step 14,124 = 925.6M | 2.6392 |
-| 2026-12-08 23:45 | session ended exit 0 | step 16,219 = 1,062.9M | 2.6359 |
+| BLiMP-fast macro (67 tasks) | **0.7633** | 0.7509 | P1 >= 0.72, P3 >= 0.7509 |
+| Supplement-fast macro (5 tasks) | **0.664** | 0.616 | P2 >= 0.58 |
 
-Validation loss at every 250-step evaluation (16.4M tokens apart) fell at each one
-from 4.3728 (16.4M tokens) to 2.7354 (409.6M tokens), the latest being 2.7461,
-2.7413, 2.7354 (`reports/s1-progress.jsonl` on the Blade, copied 2026-12-08). Between steps
-14,124 and 16,219 (137M tokens) the best loss moved only from 2.6392 to 2.6359: the curve is
-flattening as the cosine schedule's learning rate falls, which is expected, and it has not turned
-up (a hands report, 2026-12-09 00:28Z; the per-evaluation lines were not collected).
-
-- Real speed over a full session, with evaluations and checkpoints, was about
-  11.5k tokens per second (124,321,792 tokens in 3.002 h). At that speed the 1.3B
-  budget is about 31 GPU-hours, not the 12 first planned.
-- Session 1 died after three minutes with exit 135 (a bus error) before its first
-  checkpoint; session 2 started from step 0 and ran clean.
-- Sessions 3, 4, 6 and 8 gave the card back early with "0.0 GB free" (v0.1.2's
-  room check, which counted the trainer's own cache as used), and sessions 5 and 7
-  found only 3.78 GB free of the 4.0 asked for. From v0.1.3 the trainer first hands
-  back its own cache and looks again before it gives the card up.
-- After session 9 ended at 07:31Z on 2026-12-06 (it stops before the 08-13Z quiet
-  window), the chain wrote nothing more: it was no longer running when the window
-  closed, although its 48-hour cap had a day and a half left. The Dell's E1 runner
-  ended at 07:31:44Z the same morning with exit -1. Both had been started from
-  agent threads, and neither log says what ended them. The chain was restarted on
-  v0.1.3 (code 0d091ad) at 2026-12-08 01:02Z and resumed S1 from its last
-  checkpoint.
-- Since then the chain updated itself to v0.1.8 (c2d796d, 17:39Z, tests passed on the Blade:
-  84 tests, 2 skipped) and started session 3 of this stretch at 23:50Z with 3,617 of 19,836
-  steps left (about 237M tokens, about 5.7 GPU-hours at 11.5k tokens per second). At
-  2026-12-09 05:20Z the Blade's card was still 97% busy with 6.98 GB in use (the machine-load
-  file), as expected if that session was still running.
-- A copy of S1's `best.pt` (390,190,819 bytes) and `summary.json` is on Inspiron
-  (`~/mv2-brain/ckpt/base-100m-v1`), copied with Windows' ssh/scp; from WSL, ssh to
-  Inspiron fails host-key verification, so the chain's own mirror step cannot run yet.
+- **P1 holds** (0.7633 >= 0.72). **P2 holds** (0.664 >= 0.58). **P3 holds**: 0.7633 against the
+  re-scored reference 0.7509, ahead by 0.0124 (supplement-fast, not a prediction, by 0.048).
+- **P4 is not graded yet.** Validation loss fell at every evaluation we have seen (from 4.3728 at
+  16.4M tokens to 2.6359 at 1,062.9M), but the last ~240M tokens' evaluations were not collected.
+- **An open discrepancy.** `reports/s1-minimal-pairs.json` names step 14,250 (933.9M tokens) as the
+  scored checkpoint, while on 2026-12-08 the run's best validation loss was at step 16,219 (2.6359,
+  better than 2.6392 at step 14,124). Either the 2026-12-09 03:02Z restart resumed from an older
+  checkpoint and lost its best-loss record, or something else happened; the scores above are
+  `best.pt`'s as written in `summary.json`, but which step `best.pt` really is will be checked from
+  `summary.json` and `s1-progress.jsonl` before P4 is graded.
+- What it means: MV2's own from-scratch brain, trained on a laptop GPU beside his live brain, reads
+  grammar slightly better than the BabyLM organisers' GPT-2 baseline of the same size scored the
+  same way. That is the expected effect of a modern recipe (rotary positions, RMSNorm, SwiGLU, a
+  higher learning rate) at this scale, and many BabyLM entries beat this baseline; we claim nothing
+  new. Limits: the fast sets (200 pairs per task), one seed.
 
 ### E1 (graded 2026-12-08, frozen rule applied as written)
 
@@ -644,21 +777,128 @@ folder.
   new from it. Whether it also holds at 97.5M parameters needs its own run (a Muon rerun of S1
   costs about 31 GPU-hours on the Blade; not scheduled).
 
-### L1
+### L1 (graded 2026-12-12, frozen predictions and the amended decision rule applied as written)
 
-Pre-registered 2026-12-09; clarifications and `brain/lookup_eval.py` added in v0.1.12 before any
-training or scoring. The Blade chain trains and scores L1 right after S1. The sealed CPU job
-`own-brain-squad-lookup-v1` (build the data, report counts and hashes) was still waiting for
-memory at 05:20Z; L1p's Dell run builds the same data itself, so the counts will be reported from
-there first.
+Trained and scored by the Blade chain on 2026-12-09 from S1's `best.pt`: 1,085 steps (17,776,640
+tokens, one pass), masked validation loss 4.4347 before step 1 and **0.2798** at best (L1p: 5.18 to
+0.61), 0.53 GPU-hours, peak 3.36 GB. Scored on all 11,826 SQuAD 2.0 dev records (answer 5,308,
+unanswerable 5,945, not-found 573; no article in both train and dev); `l1-eval.json` written
+2026-12-09T18:18:40Z. Source: `results/s1-l1-hands-report-2026-12-10.json` (transcribed from a
+read-only agent report; the files themselves are to be copied into `results/l1/`).
 
-### L1p
+| | L1 (97.5M, read 1.3B tokens) | L1p pilot (16.9M, read 20M tokens) | Bar |
+|---|---|---|---|
+| M1 look-up rate | **0.9994** | 0.9999 | P1 >= 0.95 |
+| M2 F1 (EM) | **0.39** (0.3715) | 0.4818 | P2 >= baseline 0.5283 + 0.05 |
+| HasAns F1 (EM) | **0.2164** (0.1773) | 0.0475 (0.0394) | P3 >= 0.30 |
+| NoAns accuracy | **0.545** | 0.8695 | P4 >= 0.60 |
+| Abstain rate on answerable questions | **0.4572** | 0.8566 | |
+| D = NoAns minus answerable abstain rate | **0.0878** | 0.0129 | amended rule >= 0.20 |
+| M3 not-found abstain | **1.0** | 1.0 | P5 >= 0.90 |
+| BLiMP-fast (start -> after) | 0.7633 -> **0.7194** (-0.0439) | 0.6721 -> 0.5645 (-0.1076) | within 0.03 |
+| Supplement-fast (start -> after) | 0.664 -> 0.644 | 0.616 -> 0.564 | |
 
-Pre-registered 2026-12-09 ~06:00Z (above). Not started when this was written.
+- **P1 holds** (0.9994). **P5 holds** (1.0): `nothing found` always gets "I don't know".
+- **P2 fails:** 0.39 - 0.5283 = **-0.1383**. Saying "I don't know" to everything would still score
+  better.
+- **P3 fails:** HasAns F1 **0.2164**. When he answered (54% of answerable questions), the mean F1 of
+  his answers was about 0.40.
+- **P4 fails:** NoAns accuracy **0.545**; he answered 45.5% of the questions whose look-up did not say.
+- **Amended conditions:** D = 0.545 - 0.4572 = **0.0878 < 0.20**, and grammar fell by **0.0439**
+  (more than 0.03).
+- **Decision (amended rule):** the look-up stage does **not** go on a gated brain. P4 fails (and D is
+  under 0.20), so the next build changes the data; grammar was not kept, so the next build mixes
+  stage-1 text back in. Both are what T1 (above) tests at 17M before the next 97.5M run. (The
+  unamended rule would also have kept the stage off the gate, because P4 failed.)
+- **What size bought.** From 16.9M parameters and 20M tokens of reading to 97.5M and 1.3B, the same
+  one pass taught far more: answerable F1 rose 4.6 times (0.0475 to 0.2164), the pilot's blanket
+  abstention became a near even split, and discrimination rose from 0.013 to 0.088, still far from
+  telling the kinds apart. Grammar loss shrank from 0.108 to 0.044 at a third of the learning rate.
+- **Not known yet:** L1's calibration (step 4c, `reports/l1-calib.json`) needs `--calibrate`
+  (v0.1.14), which had not reached GitHub, so it has not run; nor has T1's paired measure on L1
+  (step 4d, v0.1.15). Both run on the Blade by themselves once v0.1.15 lands and the chain is
+  running.
+- Limits: oracle retrieval (the question's own paragraph), greedy decoding, one seed, fixed "I don't
+  know" sentences. Prior work: over-abstention and poor discrimination after "I don't know"
+  fine-tuning are known in larger models (Cheng et al. 2024; arXiv 2403.01461). A failed
+  pre-registered stage of MV2's brain, reported as it is; nothing here is claimed new.
+
+### L1p (graded 2026-12-09, pilot verdicts under the frozen L1p text)
+
+The whole pipeline ran end to end on real files on the Dell's GTX 1050, code efd300c (v0.1.12), every
+step exit 0: SQuAD fetch 05:47:27Z, look-up data build 05:47:52Z (24 s), token build 05:49:50Z, the
+starting weights scored 05:51:56Z, training 05:51:56-06:54:09Z (1.01 h, peak 3.97 GB), the full dev
+evaluation 07:28:46Z (1,929 s). Files (copies in this repository under `results/l1p/`, public
+data only, no weights): `l1p-eval.json`, `l1p-eval-start.json`, `summary.json`, `log.jsonl`,
+`minimal_pairs.json`, the data manifest and the token-build counts. The per-question rows
+(`l1p-rows.jsonl`) are over the repository's 2 MB file limit and stay on the Dell.
+
+**Data** (`squad-lookup-v1` manifest; source SHA-256s recorded there). Train: 129,553 conversations
+(answer 77,365, unanswerable 43,498, not-found 8,690; 766 answers skipped because the cut result lost
+them). Dev: 11,826 (answer 5,308, unanswerable 5,945, not-found 573; 47 skipped). Articles in both
+train and dev: **0**. Result length p50 422 / p90 554 characters (train), 438 / 561 (dev), maximum
+600. Token build: 126,896 training conversations, 17,788,758 tokens of which 3,241,631 are trained
+(his look-up, query and reply); 2,634 validation conversations; 23 exact duplicates dropped.
+
+**Training.** 2,171 steps (17,784,832 tokens, one pass). Masked validation loss 5.1787 before step 1,
+then 0.8212, 0.7468, 0.7163, 0.6835, 0.6593, 0.6407, 0.6220, 0.6149 and **0.6101** at the end: it fell
+at every evaluation, so `best.pt` is the last step.
+
+| | Starting weights (E2 arm B; 300 per kind) | After L1p (all of dev) |
+|---|---|---|
+| M1 look-up rate | 0.0 | **0.9999** |
+| M2 F1 (always-abstain baseline) | 0.0062 (0.5) | **0.4818** (0.5283) |
+| HasAns F1 / EM | 0.0058 / 0.0 | **0.0475** / 0.0394 |
+| NoAns accuracy | 0.0067 | **0.8695** |
+| Abstain rate on answerable questions | 0.0067 | **0.8566** |
+| D = NoAns minus answerable abstain rate | 0.0 | **0.0129** |
+| M3 not-found abstain | 0.0167 | **1.0** |
+| BLiMP-fast / supplement-fast | 0.6721 / 0.616 | **0.5645** / 0.564 |
+
+- **P1 holds** (0.9999 >= 0.95). The starting weights never looked anything up and rambled; after one
+  pass he looked up on all but one question and copied the question as his query (with occasional
+  slips on rare names: "Ethelred" came out as "shiftred").
+- **P2 fails:** 0.4818 - 0.5283 = **-0.0465**; he scores below always saying "I don't know".
+- **P3 fails:** HasAns F1 **0.0475**.
+- **P4 holds** (0.8695 >= 0.60), **but only because he abstains almost everywhere**: on answerable
+  questions he abstained 85.66% of the time, so D is 0.0129. The P4 bar can be passed without telling
+  anything apart, which is why L1's decision rule was amended (above).
+- **P5 holds** (1.0): `nothing found` always got "I don't know".
+- **Q6 fails:** BLiMP-fast fell from 0.6721 to **0.5645** (-0.1076 against the 0.03 allowed);
+  supplement-fast from 0.616 to 0.564. One pass of look-up conversations at lr 3e-4, trained only on
+  his replies, cost the small brain much of its grammar. L1 runs at lr 1e-4 on a bigger brain, but the
+  amended rule now checks grammar before the stage can go on a gated brain.
+- From the rows: of 5,308 answerable questions he answered 761 (14.3%), 209 of them exactly (27.5%;
+  mean F1 of those answers about 0.33). Of 5,945 unanswerable questions he answered 776 (13.1%), all
+  wrong by definition. The answers he did give lean towards dates and numbers ("1066", "30,000",
+  "380 years"), and he sometimes repeated one word from the result for neighbouring questions
+  ("Pale", "Iberia", "eight").
+- **Faults found by the rehearsal:** none in `brain.lookup_data`, `brain.dialog`, `brain.lookup_eval`
+  or the script. The evaluation printed two CUDA allocator warnings (an allocation failed, the
+  allocator freed its cache and retried); it exited 0 and scored all 11,826 records. The one fault
+  found is in L1's decision rule (P4 can be passed by blanket abstention); it is amended above.
+- The pilot's NoAns accuracy is above 0.60, so its frozen rule does not predict the harder
+  unanswerable build for L1; with D at 0.01, we expect the amended condition (D >= 0.20) to be the
+  one that decides L1, and say so before reading L1.
+- Prior work: fine-tuning on "I don't know" is known to tip models into over-abstaining (Cheng et al.
+  2024, "Can AI assistants know what they don't know?"; a public SFT-then-DPO study traced it to an
+  abstain-heavy mix, github.com/manojrevenkar12-web/llm-abstention-tuning). Here the training mix was
+  60% answers and 40% "I don't know", and the 17M brain still abstained on 86% of questions. A pilot
+  at 17M is not a finding; nothing here is claimed as new.
+
+### L1p-c
+
+Pre-registered above; not run yet. Its code (v0.1.14) did not reach GitHub on 2026-12-09 (the
+publish was refused for file size and file count, see the note under L1), so the Dell's gate never
+opened. `scripts/dell_t1.ps1` runs `scripts/dell_l1pc.ps1` first, unchanged.
+
+### T1
+
+Pre-registered above; `scripts/dell_t1.ps1` runs it on the Dell (about 7 hours with L1p-c).
 
 ### S2
 
-(not run yet; waits for S1 to finish and L1)
+(not run yet as far as this entry knows; the chain starts it after L1's steps)
 
 ### J1
 
