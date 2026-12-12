@@ -29,6 +29,11 @@ rest (brain/muon.py); the default stays adamw. A run cannot resume with the othe
 evenly spaced chunks of --subset-chunk tokens across the whole file (the file is in
 source order, so a prefix would be one source), to study repeated data. Validation
 is unchanged.
+--replay-data DIR --replay-every K (v0.1.15) keeps stage-1 reading alive during a later
+stage: every K-th optimizer step (steps K-1, 2K-1, ... counting from 0) reads unmasked
+windows of DIR/train.bin (the stage-1 data, same tokenizer) instead of DATA, so that one
+step in K is plain text. Unless --max-steps is given, the step budget grows by K/(K-1),
+so DATA still gets its full budget. Validation and best.pt stay on DATA's own windows.
 """
 from __future__ import annotations
 
@@ -55,6 +60,7 @@ DEFAULTS = {
     "grad_ckpt": 0, "yield_free_gb": 0.0, "init_from": "", "epochs": 0.0,
     "eval_at_start": 0, "optimizer": "adamw", "muon_momentum": 0.95,
     "train_subset_tokens": 0, "subset_chunk": 65536,
+    "replay_data": "", "replay_every": 0,
 }
 OPTIMIZERS = ("adamw", "muon")
 
@@ -115,6 +121,18 @@ def subset_tokens(data, n_tokens: int, chunk: int = 65536):
     n_chunks = max(1, n_tokens // chunk)
     stride = len(data) // n_chunks
     return np.concatenate([np.asarray(data[i * stride:i * stride + chunk]) for i in range(n_chunks)])
+
+
+def is_replay_step(step: int, every: int) -> bool:
+    """With --replay-every K, steps K-1, 2K-1, ... (counting from 0) read the replay data."""
+    return every >= 2 and step % every == every - 1
+
+
+def replay_budget(total_steps: int, every: int) -> int:
+    """Steps needed so that DATA still gets `total_steps` steps when one in `every` is replay."""
+    if every < 2:
+        return total_steps
+    return total_steps * every // (every - 1)
 
 
 def make_batch(data: np.ndarray, starts, block: int, mask: np.ndarray | None = None):
@@ -230,6 +248,25 @@ def make_optimizer(model, o: dict):
         return torch.optim.AdamW(groups, lr=o["lr"], betas=(0.9, o["beta2"]), eps=1e-8)
 
 
+def load_replay(o: dict, block: int, vocab_size: int):
+    """(memmap of the replay data's train.bin, K) or (None, 0) when replay is off."""
+    every = int(o["replay_every"])
+    if not every:
+        return None, 0
+    if every < 2 or not o["replay_data"]:
+        raise SystemExit("--replay-every must be at least 2 and needs --replay-data")
+    path = Path(o["replay_data"]).expanduser() / "train.bin"
+    if not path.exists():
+        raise SystemExit(f"no replay data at {path}")
+    replay = np.memmap(path, dtype=np.uint16, mode="r")
+    if len(replay) <= block + 1:
+        raise SystemExit("replay data too small for this block size")
+    top = int(replay[: min(len(replay), 20_000_000)].max())
+    if top >= vocab_size:
+        raise SystemExit(f"replay data has token id {top} but the model's vocab_size is {vocab_size}")
+    return replay, every
+
+
 def main(argv=None) -> dict:
     a, cfg, o = parse(argv)
     out = Path(a.out).expanduser()
@@ -275,10 +312,11 @@ def main(argv=None) -> dict:
     top = max(int(train[: min(len(train), 20_000_000)].max()), int(val.max()))
     if top >= cfg.vocab_size:
         raise SystemExit(f"data has token id {top} but the model's vocab_size is {cfg.vocab_size}")
+    replay, replay_every = load_replay(o, block, cfg.vocab_size)
     tokens_per_step = o["batch_size"] * block * o["accum"]
     # Budget: --max-steps, else --max-tokens, else --epochs passes over the data, else one pass.
     budget = int(o["max_tokens"]) or (int(float(o["epochs"]) * len(train)) if o["epochs"] else len(train))
-    total_steps = int(o["max_steps"]) or max(1, budget // tokens_per_step)
+    total_steps = int(o["max_steps"]) or replay_budget(max(1, budget // tokens_per_step), replay_every)
 
     torch.manual_seed(o["seed"])
     model = Brain(cfg).to(device)
@@ -325,11 +363,15 @@ def main(argv=None) -> dict:
 
     milestones = sorted(int(float(m) * 1e6) for m in str(o["milestones_m"]).split(",") if m.strip())
     n_params = model.num_params()
-    log({"start": True, "params": n_params, "device": device, "dtype": dtype, "block": block,
-         "tokens_per_step": tokens_per_step, "total_steps": total_steps, "config": cfg.to_dict(),
-         "grad_ckpt": model.grad_ckpt, "masked": train_mask is not None,
-         "optimizer": str(o["optimizer"]).lower(),
-         "train_tokens_available": int(len(train)), "gpu": torch.cuda.get_device_name() if device == "cuda" else ""})
+    start_rec = {"start": True, "params": n_params, "device": device, "dtype": dtype, "block": block,
+                 "tokens_per_step": tokens_per_step, "total_steps": total_steps, "config": cfg.to_dict(),
+                 "grad_ckpt": model.grad_ckpt, "masked": train_mask is not None,
+                 "optimizer": str(o["optimizer"]).lower(),
+                 "train_tokens_available": int(len(train)),
+                 "gpu": torch.cuda.get_device_name() if device == "cuda" else ""}
+    if replay is not None:
+        start_rec.update({"replay_every": replay_every, "replay_tokens_available": int(len(replay))})
+    log(start_rec)
 
     def state(kind: str = "full") -> dict:
         blob = {"model": model.state_dict(), "config": cfg.to_dict(), "step": step, "tokens": tokens,
@@ -342,6 +384,7 @@ def main(argv=None) -> dict:
     session_start = last_ckpt = time.time()
     window_t, window_tok = time.time(), 0
     hi = len(train) - block - 1
+    rhi = len(replay) - block - 1 if replay is not None else 0
     status = "done"
     yield_info = {}
     model.train()
@@ -372,9 +415,13 @@ def main(argv=None) -> dict:
         lr = lr_at(step, total_steps, o)
         for grp in opt.param_groups:
             grp["lr"] = lr
+        replaying = replay is not None and is_replay_step(step, replay_every)
         loss_sum = 0.0
         for _ in range(o["accum"]):
-            x, y = sample_batch(train, train_mask, block, o["batch_size"], hi, gen, device)
+            if replaying:
+                x, y = sample_batch(replay, None, block, o["batch_size"], rhi, gen, device)
+            else:
+                x, y = sample_batch(train, train_mask, block, o["batch_size"], hi, gen, device)
             with amp():
                 _, loss = model(x, y)
             loss_sum += float(loss.detach())
@@ -392,6 +439,8 @@ def main(argv=None) -> dict:
             dt = max(1e-9, time.time() - window_t)
             rec = {"step": step, "tokens": tokens, "loss": round(loss_sum / o["accum"], 4), "lr": lr,
                    "gnorm": round(gnorm, 3), "tok_per_s": round(window_tok / dt)}
+            if replay is not None:
+                rec["replay"] = replaying
             if device == "cuda":
                 rec["peak_gb"] = round(torch.cuda.max_memory_allocated() / 1e9, 2)
             log(rec)
@@ -414,6 +463,9 @@ def main(argv=None) -> dict:
              "best_val_loss": None if best == float("inf") else round(best, 4), "device": device,
              "dtype": dtype, "optimizer": str(o["optimizer"]).lower(), "train_tokens_available": int(len(train)),
              "session_hours": round((time.time() - session_start) / 3600, 3), **yield_info}
+    if replay is not None:
+        extra["replay_every"] = replay_every
+        extra["replay_steps"] = step // replay_every
     if start_val is not None:
         extra["val_loss_at_start"] = start_val
     if device == "cuda":

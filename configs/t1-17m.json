@@ -1,0 +1,7 @@
+{
+ "note": "T1 (EXPERIMENTS.md): the twins pilot on the Dell's GTX 1050. Exactly L1p's model and optimizer settings (configs/l1p-17m.json), so the arms differ from L1p only in their data (squad-lookup-v2: v1 plus 'missing' twins for 35% of the training answer records) and, in arm B, in replay (--replay-data <babylm26-strict-v1> --replay-every 4 on the command line). Starts from E2's arm B (runs/e2/B_muon_fresh/best.pt, --init-from). best.pt is the evaluation point with the lowest masked loss on the build's own 2% held-out conversations, never on SQuAD dev.",
+ "model": {"vocab_size": 16384, "d_model": 384, "n_layer": 6, "n_head": 6, "n_loop": 1, "ctx": 256},
+ "train": {"batch_size": 32, "block": 256, "accum": 1, "lr": 0.0003, "min_lr_ratio": 0.1, "warmup_steps": 50,
+           "epochs": 1, "eval_every": 250, "eval_batches": 40, "eval_at_start": 1, "log_every": 50,
+           "ckpt_minutes": 10, "seed": 1337}
+}

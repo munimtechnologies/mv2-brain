@@ -4,8 +4,8 @@
 # MV2's brain on the Blade (WSL Ubuntu, as root): wait for the data, measure B1, train
 # S1 (configs/base-100m.json) in polite sessions until it is done, then let it talk,
 # write its GGUF, train and score the look-up stage L1 on public SQuAD 2.0 data
-# (configs/l1-lookup-100m.json, brain.lookup_eval) and run its calibration diagnostic,
-# build the stage-2 set from his own
+# (configs/l1-lookup-100m.json, brain.lookup_eval), run its calibration diagnostic and
+# T1's paired measure on it, build the stage-2 set from his own
 # turns, train S2 on it (configs/stage2-100m.json), run J1, the chosen-versus-rejected
 # eval (brain.prefeval), and then train the preference stage PS1 (configs/ps1-100m.json,
 # brain.orpo) and score it with the same J1 eval. Every step is skipped when its output
@@ -48,6 +48,7 @@ L1_RAW=${L1_RAW:-$ROOT/data/squad-lookup-v1-jsonl}
 L1_DATA=${L1_DATA:-$ROOT/data/squad-lookup-v1}
 L1_RUN=${L1_RUN:-$ROOT/runs/l1-lookup-100m-v1}
 L1_CONFIG=${L1_CONFIG:-configs/l1-lookup-100m.json}
+L1_PAIRED=${L1_PAIRED:-$ROOT/data/squad-lookup-v2-dev}
 SESSION_HOURS=${SESSION_HOURS:-3}
 MAX_WALL_HOURS=${MAX_WALL_HOURS:-336}
 DATA_WAIT_HOURS=${DATA_WAIT_HOURS:-36}
@@ -277,6 +278,34 @@ if run_done "$RUN"; then
       rc=$?
       [ "$rc" -eq 0 ] && mv "$REPORTS/l1-calib.json.part" "$REPORTS/l1-calib.json"
       say "L1 calibration exit $rc"
+    fi
+  fi
+
+  # 4d. T1's paired measure on L1 (EXPERIMENTS.md, T1; v0.1.15): the same L1 weights on
+  # dev-paired.jsonl, every answerable dev question followed by the same question with the
+  # answer's sentences left out of what came back, with --calibrate. A diagnostic beside the
+  # frozen L1 score (public data); it tells whether the 97.5M brain, trained without twins,
+  # reads whether the answer is there. Needs brain.lookup_eval v0.1.15.
+  if run_done "$L1_RUN" && [ -f "$REPORTS/l1-eval.json" ] && [ ! -f "$REPORTS/l1-paired.json" ] \
+     && grep -q 'def paired_discrimination' "$ROOT/code/brain/lookup_eval.py" \
+     && [ -f "$ROOT/data/squad2/dev-v2.0.json" ]; then
+    if [ ! -f "$L1_PAIRED/dev-paired.jsonl" ]; then
+      "$PY" -m brain.lookup_data build --dev "$ROOT/data/squad2/dev-v2.0.json" --out "$L1_PAIRED" --paired-dev \
+        > "$REPORTS/l1-paired-build.json" 2> "$REPORTS/l1-paired-build.err"
+      say "L1 paired data build exit $?"
+    fi
+    tries=$(cat "$REPORTS/l1-paired.tries" 2>/dev/null || echo 0)
+    if [ -f "$L1_PAIRED/dev-paired.jsonl" ] && [ "$tries" -lt 2 ]; then
+      echo $((tries + 1)) > "$REPORTS/l1-paired.tries"
+      while own_cycle_busy || [ "$(minutes_before_quiet)" -lt 60 ]; do sleep 600; done
+      say "L1 paired eval starting"
+      nice -n 10 "$PY" -m brain.lookup_eval "$L1_PAIRED/dev-paired.jsonl" --tokenizer "$DATA/tokenizer.json" \
+        --ckpt "$L1_RUN/best.pt" --device cuda --batch-size 16 --calibrate \
+        --out "$REPORTS/l1-paired.json.part" --rows-out "$REPORTS/l1-paired-rows.jsonl" \
+        > "$REPORTS/l1-paired.log" 2> "$REPORTS/l1-paired.err"
+      rc=$?
+      [ "$rc" -eq 0 ] && mv "$REPORTS/l1-paired.json.part" "$REPORTS/l1-paired.json"
+      say "L1 paired eval exit $rc"
     fi
   fi
 

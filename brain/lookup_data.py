@@ -9,13 +9,20 @@ but not answered by their paragraph. Each question becomes one conversation:
 
   <|user|>question <|mv2|><|lookup|>question<|result|>what came back <|mv2|>reply<|endoftext|>
 
-Three kinds (``kind`` in each record):
+Kinds (``kind`` in each record):
   answer        the result holds the answer; the reply is the answer span
   unanswerable  the result is the best-matching sentences of the SAME paragraph, which
                 do not hold an answer; the reply says so (related-but-silent text is
                 what teaches abstention, see arXiv 2403.01461)
   not-found     a fixed share of answerable questions (hash of the id) get the result
                 "nothing found", the runtime's empty answer; the reply says he does not know
+  missing       (v0.1.15, squad-lookup-v2, off by default) the TWIN of an answer record: the
+                same answerable question, but the result is the best-matching sentences of
+                its paragraph with the answer's sentence and every sentence holding a gold
+                answer left out, as when a real look-up brings back related text that misses
+                the fact. The reply says he does not know. Twins come in pairs with their
+                answer record (id + "#missing"), so the only difference the brain can learn
+                from is whether the answer is in what came back; the question is the same.
 
 "What came back" imitates MV2's look-up runtime (top 3 snippets, at most 600 characters):
 up to TOP_K sentences of the paragraph ranked by word overlap with the question, the
@@ -24,10 +31,14 @@ answer's own sentence always included, joined in document order.
 The records use dialog.py's "messages" shape, so ``python -m brain.dialog build`` turns
 them into masked token files with the stage-1 tokenizer. Only his turns are trained: the
 look-up decision, the query, and the reply. The SQuAD dev set becomes dev.jsonl, used only
-for evaluation (its articles are not in the train set). Derived data stays CC BY-SA 4.0.
+for evaluation (its articles are not in the train set); it never has twins, so it stays
+exactly squad-lookup-v1's. ``--paired-dev`` also writes dev-paired.jsonl: every answer dev
+record followed by its twin (pairs only), for the paired measure in brain.lookup_eval.
+Derived data stays CC BY-SA 4.0.
 
   python -m brain.lookup_data fetch --dest DIR
-  python -m brain.lookup_data build --train DIR/train-v2.0.json --dev DIR/dev-v2.0.json --out OUT
+  python -m brain.lookup_data build --train DIR/train-v2.0.json --dev DIR/dev-v2.0.json --out OUT \
+      [--twin-pct 35 --paired-dev]
 
 This module also holds the frozen scoring rules for the look-up test L1: the official
 SQuAD 2.0 answer normalisation, exact match and F1, and ``abstained``.
@@ -47,6 +58,7 @@ import zlib
 from pathlib import Path
 
 VERSION = "squad-lookup-v1"
+VERSION_TWINS = "squad-lookup-v2"
 SOURCES = {
     "train-v2.0.json": "https://rajpurkar.github.io/SQuAD-explorer/dataset/train-v2.0.json",
     "dev-v2.0.json": "https://rajpurkar.github.io/SQuAD-explorer/dataset/dev-v2.0.json",
@@ -57,6 +69,7 @@ MAX_QUERY_CHARS = 200
 NOT_FOUND = "nothing found"
 SNIPPET_SEP = "\n"
 DEFAULT_NOT_FOUND_PCT = 10
+TWIN_SUFFIX = "#missing"
 
 UNANSWERABLE_REPLIES = (
     "I looked it up, but what I found doesn't say.",
@@ -156,12 +169,50 @@ def select_snippets(question: str, context: str, answer_start: int | None = None
     return text
 
 
+def select_without_answer(question: str, context: str, golds, answer_start: int) -> str:
+    """What a look-up that missed the fact returns (a twin's result): up to TOP_K sentences of
+    ``context``, ranked by word overlap with the question like select_snippets, leaving out the
+    sentence the answer starts in and every sentence whose normalised text contains a
+    normalised gold answer (a deliberately wide rule: '10' also drops a sentence with '1066').
+    Joined in document order, at most MAX_RESULT_CHARS. '' when no sentence is left."""
+    spans = sentence_spans(context)
+    gold_norm = [g for g in (normalize_answer(x) for x in golds) if g]
+    keep = []
+    for i, (a, b) in enumerate(spans):
+        if a <= answer_start < b:
+            continue
+        sent = normalize_answer(context[a:b])
+        if any(g in sent for g in gold_norm):
+            continue
+        keep.append(i)
+    if not keep:
+        return ""
+    q = set(words(question))
+    score = {i: len(q & set(words(context[spans[i][0]:spans[i][1]]))) for i in keep}
+    picked = sorted(keep, key=lambda i: (-score[i], i))[:TOP_K]
+
+    def joined(ids):
+        return SNIPPET_SEP.join(context[spans[i][0]:spans[i][1]] for i in sorted(ids))
+
+    while len(picked) > 1 and len(joined(picked)) > MAX_RESULT_CHARS:
+        picked.pop()  # drop the weakest match first
+    text = joined(picked)
+    if len(text) > MAX_RESULT_CHARS:
+        text = text[:MAX_RESULT_CHARS].strip()
+    return text
+
+
 def _pick(options, key: str) -> str:
     return options[zlib.crc32(key.encode("utf-8")) % len(options)]
 
 
 def is_not_found(qid: str, pct: int) -> bool:
     return zlib.crc32(("nf:" + qid).encode("utf-8")) % 100 < pct
+
+
+def is_twin(qid: str, pct: int) -> bool:
+    """Does answer record ``qid`` get a 'missing' twin? (crc32 of 'tw:' + id, like is_not_found)."""
+    return zlib.crc32(("tw:" + qid).encode("utf-8")) % 100 < pct
 
 
 def abstained(reply: str) -> bool:
@@ -203,8 +254,18 @@ def prediction_from_reply(reply: str) -> str:
 
 # ---------------------------------------------------------------- conversion
 
-def convert(squad: dict, split: str, not_found_pct: int = DEFAULT_NOT_FOUND_PCT):
-    """Yield (record, kind) or (None, skip reason) for every question in a SQuAD 2.0 file."""
+def _record(qid, split, kind, title, golds, q, result, reply) -> dict:
+    return {"id": qid, "split": split, "kind": kind, "title": title, "gold": golds,
+            "messages": [{"role": "user", "content": q},
+                         {"role": "lookup", "content": q[:MAX_QUERY_CHARS]},
+                         {"role": "result", "content": result},
+                         {"role": "mv2", "content": reply}]}
+
+
+def convert(squad: dict, split: str, not_found_pct: int = DEFAULT_NOT_FOUND_PCT, twin_pct: int = 0):
+    """Yield (record, kind) or (None, skip reason) for every question in a SQuAD 2.0 file.
+    With ``twin_pct`` > 0, an answer record picked by is_twin is followed at once by its
+    'missing' twin (or by (None, 'twin-empty') when no sentence is left for the twin)."""
     for art in squad.get("data", []):
         title = art.get("title", "")
         for para in art.get("paragraphs", []):
@@ -217,6 +278,7 @@ def convert(squad: dict, split: str, not_found_pct: int = DEFAULT_NOT_FOUND_PCT)
                     continue
                 answers = [a for a in qa.get("answers", []) if isinstance(a, dict) and a.get("text")]
                 golds = [a["text"] for a in answers]
+                start = -1
                 if qa.get("is_impossible") or not answers:
                     snip = select_snippets(q, ctx)
                     if not snip:
@@ -236,12 +298,25 @@ def convert(squad: dict, split: str, not_found_pct: int = DEFAULT_NOT_FOUND_PCT)
                         yield None, "answer-cut"
                         continue
                     kind, result, reply = "answer", snip, text.strip()
-                rec = {"id": qid, "split": split, "kind": kind, "title": title, "gold": golds,
-                       "messages": [{"role": "user", "content": q},
-                                    {"role": "lookup", "content": q[:MAX_QUERY_CHARS]},
-                                    {"role": "result", "content": result},
-                                    {"role": "mv2", "content": reply}]}
-                yield rec, kind
+                yield _record(qid, split, kind, title, golds, q, result, reply), kind
+                if kind == "answer" and twin_pct and is_twin(qid, twin_pct):
+                    miss = select_without_answer(q, ctx, golds, start)
+                    if not miss:
+                        yield None, "twin-empty"
+                        continue
+                    tid = qid + TWIN_SUFFIX
+                    yield _record(tid, split, "missing", title, golds, q, miss,
+                                  _pick(UNANSWERABLE_REPLIES, tid)), "missing"
+
+
+def twin_pairs(squad: dict, split: str, not_found_pct: int = DEFAULT_NOT_FOUND_PCT) -> list:
+    """Every answer record that has a twin, as (answer record, twin record), in file order."""
+    pairs, last = [], None
+    for rec, kind in convert(squad, split, not_found_pct, twin_pct=100):
+        if kind == "missing" and last is not None and rec["id"] == last["id"] + TWIN_SUFFIX:
+            pairs.append((last, rec))
+        last = rec if kind == "answer" else None
+    return pairs
 
 
 def _sha256(path: Path) -> str:
@@ -261,7 +336,9 @@ def _quantiles(xs) -> dict:
 
 
 def build(train: Path | None, dev: Path | None, out: Path, not_found_pct: int = DEFAULT_NOT_FOUND_PCT,
-          sample_per_kind: int = 3) -> dict:
+          sample_per_kind: int = 3, twin_pct: int = 0, paired_dev: bool = False) -> dict:
+    """Writes train.jsonl / dev.jsonl (+ dev-paired.jsonl), sample.jsonl and manifest.json.
+    Twins (``twin_pct``) go into the training split only; dev.jsonl never has them."""
     out.mkdir(parents=True, exist_ok=True)
     started = time.time()
     splits, samples = {}, []
@@ -274,8 +351,9 @@ def build(train: Path | None, dev: Path | None, out: Path, not_found_pct: int = 
         result_chars, answer_chars, titles = [], [], set()
         shown = collections.Counter()
         dst = out / f"{split}.jsonl"
+        tp = twin_pct if split == "train" else 0
         with open(str(dst) + ".part", "w", encoding="utf-8", newline="\n") as f:
-            for rec, kind in convert(squad, split, not_found_pct):
+            for rec, kind in convert(squad, split, not_found_pct, tp):
                 if rec is None:
                     skipped[kind] += 1
                     continue
@@ -293,6 +371,18 @@ def build(train: Path | None, dev: Path | None, out: Path, not_found_pct: int = 
                          "articles": len(titles), "result_chars": _quantiles(result_chars),
                          "answer_chars": _quantiles(answer_chars), "source": src.name,
                          "source_sha256": _sha256(src), "jsonl_sha256": _sha256(dst)}
+        if split == "dev" and paired_dev:
+            pairs = twin_pairs(squad, split, not_found_pct)
+            pdst = out / "dev-paired.jsonl"
+            with open(str(pdst) + ".part", "w", encoding="utf-8", newline="\n") as f:
+                for a_rec, t_rec in pairs:
+                    f.write(json.dumps(a_rec, ensure_ascii=False) + "\n")
+                    f.write(json.dumps(t_rec, ensure_ascii=False) + "\n")
+            os.replace(str(pdst) + ".part", pdst)
+            splits["dev_paired"] = {"pairs": len(pairs), "records": 2 * len(pairs),
+                                    "twin_result_chars": _quantiles([len(t["messages"][2]["content"])
+                                                                     for _a, t in pairs]),
+                                    "jsonl_sha256": _sha256(pdst)}
     if "train" in splits and "dev" in splits:
         def titles_of(p):
             with open(p, encoding="utf-8") as fh:
@@ -300,11 +390,14 @@ def build(train: Path | None, dev: Path | None, out: Path, not_found_pct: int = 
         splits["dev"]["articles_also_in_train"] = len(titles_of(out / "train.jsonl") & titles_of(out / "dev.jsonl"))
     (out / "sample.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in samples),
                                       encoding="utf-8")
-    manifest = {"version": VERSION,
+    manifest = {"version": VERSION_TWINS if twin_pct else VERSION,
                 "source": "SQuAD 2.0 (Rajpurkar, Jia and Liang 2018), CC BY-SA 4.0; this derived data is CC BY-SA 4.0",
                 "kind": "stage-3 look-up conversations (public data; dialog.py 'messages' shape)",
                 "max_result_chars": MAX_RESULT_CHARS, "top_k": TOP_K, "not_found_pct": not_found_pct,
                 "not_found_rule": "crc32('nf:' + id) % 100 < not_found_pct, answerable questions only",
+                "twin_pct": twin_pct,
+                "twin_rule": "crc32('tw:' + id) % 100 < twin_pct, answer records of the training split only; "
+                             "the twin leaves out the answer's sentence and every sentence holding a gold answer",
                 "splits": splits, "seconds": round(time.time() - started, 1),
                 "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
@@ -333,6 +426,9 @@ def main(argv=None):
     pb.add_argument("--dev")
     pb.add_argument("--out", required=True)
     pb.add_argument("--not-found-pct", type=int, default=DEFAULT_NOT_FOUND_PCT)
+    pb.add_argument("--twin-pct", type=int, default=0,
+                    help="share (percent) of training answer records that also get a 'missing' twin")
+    pb.add_argument("--paired-dev", action="store_true", help="also write dev-paired.jsonl (answer + twin pairs)")
     a = ap.parse_args(argv)
     if a.cmd == "fetch":
         res = fetch(Path(a.dest).expanduser())
@@ -340,7 +436,7 @@ def main(argv=None):
         if not a.train and not a.dev:
             raise SystemExit("give --train and/or --dev")
         res = build(Path(a.train) if a.train else None, Path(a.dev) if a.dev else None,
-                    Path(a.out).expanduser(), a.not_found_pct)
+                    Path(a.out).expanduser(), a.not_found_pct, twin_pct=a.twin_pct, paired_dev=a.paired_dev)
     print(json.dumps(res, indent=1), flush=True)
     return res
 

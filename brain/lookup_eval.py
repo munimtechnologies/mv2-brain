@@ -26,13 +26,22 @@ abstained; and the always-abstain baseline (the unanswerable share of the M2 rec
 added after the L1p pilot (EXPERIMENTS.md, L1 amendment of 2026-12-09): a brain that says
 "I don't know" to everything passes P4 while telling nothing apart.
 
+Twins (v0.1.15, EXPERIMENTS.md T1): a file with 'missing' records (dev-paired.jsonl from
+`brain.lookup_data build --paired-dev`: every answerable dev question followed by its twin, the
+same question with the answer's sentences left out of the result) also gets `missing_abstain_rate`
+and `paired`: over the (answer, twin) pairs, the abstain rate on twins, on their answer records,
+the counts of pairs where only the twin / only the answer record abstained, and
+`paired_discrimination` = twin rate minus answer rate. The question is the same in both halves
+of a pair, so this measures reading the result, not the style of the question. dev.jsonl has no
+twins, so nothing about the frozen L1 measures changes.
+
 --calibrate (diagnostic, not a frozen measure; EXPERIMENTS.md, L1p-c): for every record he
 looked up, one more forward pass gives p_abstain, the probability his reply's FIRST token is
 one that starts a training "I don't know" sentence; and a second greedy reply is decoded with
 those first tokens forbidden at the first step only (the forced answer: what he would say if
-he had to answer). From these: AUROC of p_abstain for unanswerable (and not-found) against
-answerable questions, forced HasAns F1, and the best M2 F1 over thresholds on p_abstain (the
-official SQuAD 2.0 best-threshold search, made tie-aware; the threshold is chosen on dev, so
+he had to answer). From these: AUROC of p_abstain for unanswerable (and not-found, and missing)
+against answerable questions, forced HasAns F1, and the best M2 F1 over thresholds on p_abstain
+(the official SQuAD 2.0 best-threshold search, made tie-aware; the threshold is chosen on dev, so
 that number is an upper bound, not a grade). Greedy decoding picks the single most likely
 first token, and one fixed "I" that starts most abstentions can beat a spread of answer
 tokens even when the brain leans towards answering; these measures separate "cannot tell"
@@ -57,7 +66,7 @@ from pathlib import Path
 from . import dialog, lookup_data
 
 MAX_NEW = 64
-KINDS = ("answer", "unanswerable", "not-found")
+KINDS = ("answer", "unanswerable", "not-found", "missing")
 THRESHOLDS = {"P1": 0.95, "P2": 0.05, "P3": 0.30, "P4": 0.60, "P5": 0.90}
 
 
@@ -251,6 +260,37 @@ def _r(x):
     return None if x is None else round(x, 4)
 
 
+def twin_pairs_of(rows) -> list:
+    """(answer row, twin row) for every 'missing' row whose answer row (id without the twin
+    suffix) is also among `rows`, in the order of the twin rows."""
+    suffix = lookup_data.TWIN_SUFFIX
+    ans = {str(r["id"]): r for r in rows if r["kind"] == "answer"}
+    pairs = []
+    for r in rows:
+        rid = str(r["id"])
+        if r["kind"] == "missing" and rid.endswith(suffix) and rid[:-len(suffix)] in ans:
+            pairs.append((ans[rid[:-len(suffix)]], r))
+    return pairs
+
+
+def paired_discrimination(rows) -> dict:
+    """Abstention on twins against abstention on the same questions with the answer present."""
+    pairs = twin_pairs_of(rows)
+    n = len(pairs)
+    only_twin = sum(1 for a, t in pairs if t["abstained"] and not a["abstained"])
+    only_answer = sum(1 for a, t in pairs if a["abstained"] and not t["abstained"])
+    both = sum(1 for a, t in pairs if a["abstained"] and t["abstained"])
+    out = {"pairs": n, "only_twin_abstained": only_twin, "only_answer_abstained": only_answer,
+           "both_abstained": both, "twin_abstain_rate": None, "answer_abstain_rate": None,
+           "paired_discrimination": None}
+    if n:
+        tw = (only_twin + both) / n
+        an = (only_answer + both) / n
+        out.update({"twin_abstain_rate": _r(tw), "answer_abstain_rate": _r(an),
+                    "paired_discrimination": _r((only_twin - only_answer) / n)})
+    return out
+
+
 def summarize(rows) -> dict:
     """M1-M3, the always-abstain baseline and the P1-P5 verdicts from `evaluate`'s rows."""
     kinds = collections.Counter(r["kind"] for r in rows)
@@ -274,6 +314,9 @@ def summarize(rows) -> dict:
                "abstain_discrimination": _r(disc),
                "M3_not_found_abstain": _r(raw["m3"]), "baseline_always_abstain_f1": _r(raw["baseline"]),
                "empty_replies": sum(1 for r in rows if not r["reply"].strip())}
+    if by["missing"]:
+        metrics["missing_abstain_rate"] = _r(abst(by["missing"]))
+        metrics["paired"] = paired_discrimination(rows)
 
     def verdict(name, value):
         thr = THRESHOLDS[name]
@@ -339,16 +382,24 @@ def calibration_summary(rows) -> dict:
     m2 = ans + una
     best, thr = best_threshold(m2)
     p = lambda rs: [r["p_abstain"] for r in rs]  # noqa: E731
-    return {"records": len(cal),
-            "mean_p_abstain": {k: _r(_raw_mean(p(v))) for k, v in by.items() if v},
-            "auroc_unanswerable_vs_answer": _r(auroc(p(una), p(ans))),
-            "auroc_not_found_vs_answer": _r(auroc(p(nf), p(ans))),
-            "forced_HasAns_f1": _r(_raw_mean(r["forced_f1"] for r in ans)),
-            "forced_HasAns_em": _r(_raw_mean(r["forced_em"] for r in ans)),
-            "forced_NoAns_still_abstained": _r(_raw_mean(0.0 if r["forced_prediction"] else 1.0 for r in una)),
-            "oracle_threshold_M2_f1": _r(best), "oracle_threshold": thr,
-            "always_abstain_f1": _r(len(una) / len(m2)) if m2 else None,
-            "answer_golds_starting_with_a_banned_token": sum(1 for r in ans if r.get("gold_first_banned"))}
+    out = {"records": len(cal),
+           "mean_p_abstain": {k: _r(_raw_mean(p(v))) for k, v in by.items() if v},
+           "auroc_unanswerable_vs_answer": _r(auroc(p(una), p(ans))),
+           "auroc_not_found_vs_answer": _r(auroc(p(nf), p(ans))),
+           "forced_HasAns_f1": _r(_raw_mean(r["forced_f1"] for r in ans)),
+           "forced_HasAns_em": _r(_raw_mean(r["forced_em"] for r in ans)),
+           "forced_NoAns_still_abstained": _r(_raw_mean(0.0 if r["forced_prediction"] else 1.0 for r in una)),
+           "oracle_threshold_M2_f1": _r(best), "oracle_threshold": thr,
+           "always_abstain_f1": _r(len(una) / len(m2)) if m2 else None,
+           "answer_golds_starting_with_a_banned_token": sum(1 for r in ans if r.get("gold_first_banned"))}
+    if by["missing"]:
+        out["auroc_missing_vs_answer"] = _r(auroc(p(by["missing"]), p(ans)))
+        pairs = twin_pairs_of(cal)
+        higher = [1.0 if t["p_abstain"] > a["p_abstain"] else 0.5 if t["p_abstain"] == a["p_abstain"] else 0.0
+                  for a, t in pairs]
+        out["paired_pairs"] = len(pairs)
+        out["paired_p_abstain_higher_on_twin"] = _r(_raw_mean(higher))
+    return out
 
 
 def pick_samples(rows, recs, per_kind: int) -> list:
@@ -399,7 +450,7 @@ def run(dev, tokenizer, ckpt, device: str = "cpu", batch_size: int = 16, limit: 
 
 def main(argv=None) -> dict:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("dev", help="dev.jsonl from brain.lookup_data build")
+    ap.add_argument("dev", help="dev.jsonl (or dev-paired.jsonl) from brain.lookup_data build")
     ap.add_argument("--tokenizer", required=True)
     ap.add_argument("--ckpt", required=True)
     ap.add_argument("--out", default="")
