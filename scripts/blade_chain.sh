@@ -4,7 +4,8 @@
 # MV2's brain on the Blade (WSL Ubuntu, as root): wait for the data, measure B1, train
 # S1 (configs/base-100m.json) in polite sessions until it is done, then let it talk,
 # write its GGUF, train and score the look-up stage L1 on public SQuAD 2.0 data
-# (configs/l1-lookup-100m.json, brain.lookup_eval), build the stage-2 set from his own
+# (configs/l1-lookup-100m.json, brain.lookup_eval) and run its calibration diagnostic,
+# build the stage-2 set from his own
 # turns, train S2 on it (configs/stage2-100m.json), run J1, the chosen-versus-rejected
 # eval (brain.prefeval), and then train the preference stage PS1 (configs/ps1-100m.json,
 # brain.orpo) and score it with the same J1 eval. Every step is skipped when its output
@@ -256,6 +257,26 @@ if run_done "$RUN"; then
         [ "$rc" -eq 0 ] && mv "$REPORTS/l1-eval.json.part" "$REPORTS/l1-eval.json"
         say "L1 eval exit $rc"
       fi
+    fi
+  fi
+
+  # 4c. L1's calibration diagnostic (EXPERIMENTS.md: L1 amendment of 2026-12-09, L1p-c). The
+  # same L1 weights scored again with brain.lookup_eval --calibrate: p_abstain, the forced
+  # answer, AUROC and the best-threshold F1. A diagnostic, not a frozen measure: it runs only
+  # after the frozen l1-eval.json exists and never rewrites it. About twice the eval's time.
+  if run_done "$L1_RUN" && [ -f "$REPORTS/l1-eval.json" ] && [ ! -f "$REPORTS/l1-calib.json" ]; then
+    tries=$(cat "$REPORTS/l1-calib.tries" 2>/dev/null || echo 0)
+    if [ "$tries" -lt 2 ]; then
+      echo $((tries + 1)) > "$REPORTS/l1-calib.tries"
+      while own_cycle_busy || [ "$(minutes_before_quiet)" -lt 60 ]; do sleep 600; done
+      say "L1 calibration starting"
+      nice -n 10 "$PY" -m brain.lookup_eval "$L1_RAW/dev.jsonl" --tokenizer "$DATA/tokenizer.json" \
+        --ckpt "$L1_RUN/best.pt" --device cuda --batch-size 16 --calibrate \
+        --out "$REPORTS/l1-calib.json.part" --rows-out "$REPORTS/l1-calib-rows.jsonl" \
+        > "$REPORTS/l1-calib.log" 2> "$REPORTS/l1-calib.err"
+      rc=$?
+      [ "$rc" -eq 0 ] && mv "$REPORTS/l1-calib.json.part" "$REPORTS/l1-calib.json"
+      say "L1 calibration exit $rc"
     fi
   fi
 

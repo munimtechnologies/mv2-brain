@@ -22,13 +22,28 @@ answer and unanswerable records, with HasAns F1 and NoAns accuracy (the share of
 unanswerable records where he abstained); M3 the share of not-found records where he
 abstained; and the always-abstain baseline (the unanswerable share of the M2 records).
 `predictions` in the output applies the thresholds P1-P5 as written there.
+`abstain_discrimination` (NoAns accuracy minus the abstain rate on answerable questions) was
+added after the L1p pilot (EXPERIMENTS.md, L1 amendment of 2026-12-09): a brain that says
+"I don't know" to everything passes P4 while telling nothing apart.
+
+--calibrate (diagnostic, not a frozen measure; EXPERIMENTS.md, L1p-c): for every record he
+looked up, one more forward pass gives p_abstain, the probability his reply's FIRST token is
+one that starts a training "I don't know" sentence; and a second greedy reply is decoded with
+those first tokens forbidden at the first step only (the forced answer: what he would say if
+he had to answer). From these: AUROC of p_abstain for unanswerable (and not-found) against
+answerable questions, forced HasAns F1, and the best M2 F1 over thresholds on p_abstain (the
+official SQuAD 2.0 best-threshold search, made tie-aware; the threshold is chosen on dev, so
+that number is an upper bound, not a grade). Greedy decoding picks the single most likely
+first token, and one fixed "I" that starts most abstentions can beat a spread of answer
+tokens even when the brain leans towards answering; these measures separate "cannot tell"
+from "greedy picks the safe phrase".
 
 Greedy decoding is deterministic, so prompts of equal length are decoded together in
 batches (no padding, no attention mask needed) and each row is cut at its first stop token:
 the result is the same as decoding one question at a time.
 
   python -m brain.lookup_eval DEV.jsonl --tokenizer DATA1/tokenizer.json --ckpt RUN/best.pt \
-      --device cuda --out reports/l1-eval.json
+      --device cuda --out reports/l1-eval.json [--calibrate]
 """
 from __future__ import annotations
 
@@ -73,18 +88,38 @@ def prompt_ids(question: str, tok, ids_of: dict) -> list:
     return [ids_of[dialog.EOT], ids_of["<|user|>"]] + list(q) + [ids_of["<|mv2|>"]]
 
 
-def greedy_batch(model, prompts, max_new: int, stop_ids, device: str = "cpu", batch_size: int = 16,
-                 amp: bool = False) -> list:
-    """Greedy continuation of every prompt: a list of (tokens, stopped_by), where tokens end
-    before the first stop token (stopped_by is that token's id, or None when max_new ran out).
-    Prompts of the same length are decoded together; the context is cropped to the model's ctx."""
-    import torch
-    stops = sorted(set(int(s) for s in stop_ids))
-    stop_t = torch.tensor(stops, dtype=torch.long, device=device)
-    ctx = model.config.ctx
+def abstain_first_ids(tok) -> list:
+    """The token ids that start the fixed training "I don't know" replies, encoded the way
+    brain.dialog encodes a reply (sanitized text right after <|mv2|>)."""
+    ids = set()
+    for s in tuple(lookup_data.UNANSWERABLE_REPLIES) + tuple(lookup_data.NOT_FOUND_REPLIES):
+        enc = list(tok.encode(dialog.sanitize(s), add_special_tokens=False).ids)
+        if enc:
+            ids.add(int(enc[0]))
+    return sorted(ids)
+
+
+def _by_length(prompts):
     by_len = collections.defaultdict(list)
     for i, p in enumerate(prompts):
         by_len[len(p)].append(i)
+    return by_len
+
+
+def greedy_batch(model, prompts, max_new: int, stop_ids, device: str = "cpu", batch_size: int = 16,
+                 amp: bool = False, ban_first=None) -> list:
+    """Greedy continuation of every prompt: a list of (tokens, stopped_by), where tokens end
+    before the first stop token (stopped_by is that token's id, or None when max_new ran out).
+    Prompts of the same length are decoded together; the context is cropped to the model's ctx.
+    `ban_first`: token ids that may not be chosen at the first step (later steps are free)."""
+    import torch
+    stops = sorted(set(int(s) for s in stop_ids))
+    stop_t = torch.tensor(stops, dtype=torch.long, device=device)
+    ban = None
+    if ban_first:
+        ban = torch.tensor(sorted(set(int(i) for i in ban_first)), dtype=torch.long, device=device)
+    ctx = model.config.ctx
+    by_len = _by_length(prompts)
     out = [None] * len(prompts)
     model.eval()
     use_amp = bool(amp) and str(device).startswith("cuda")
@@ -96,12 +131,15 @@ def greedy_batch(model, prompts, max_new: int, stop_ids, device: str = "cpu", ba
                 x = torch.tensor([prompts[i] for i in chunk], dtype=torch.long, device=device)
                 done = torch.zeros(len(chunk), dtype=torch.bool, device=device)
                 gen = []
-                for _ in range(max_new):
+                for step in range(max_new):
                     cm = torch.autocast(device_type="cuda", dtype=torch.bfloat16) if use_amp \
                         else contextlib.nullcontext()
                     with cm:
                         logits, _ = model(x[:, -ctx:])
-                    nxt = logits[:, -1, :].float().argmax(dim=-1)
+                    last = logits[:, -1, :].float().clone()
+                    if ban is not None and step == 0:
+                        last[:, ban] = float("-inf")
+                    nxt = last.argmax(dim=-1)
                     gen.append(nxt)
                     x = torch.cat([x, nxt[:, None]], dim=1)
                     done = done | torch.isin(nxt, stop_t)
@@ -119,14 +157,43 @@ def greedy_batch(model, prompts, max_new: int, stop_ids, device: str = "cpu", ba
     return out
 
 
+def first_step_mass(model, prompts, ids, device: str = "cpu", batch_size: int = 16, amp: bool = False) -> list:
+    """For each prompt, the probability the model gives to the set `ids` as its next token
+    (softmax over the whole vocabulary, one forward pass; prompts of equal length batched)."""
+    import torch
+    idx = torch.tensor(sorted(set(int(i) for i in ids)), dtype=torch.long, device=device)
+    ctx = model.config.ctx
+    by_len = _by_length(prompts)
+    out = [None] * len(prompts)
+    model.eval()
+    use_amp = bool(amp) and str(device).startswith("cuda")
+    with torch.no_grad():
+        for n in sorted(by_len):
+            idxs = by_len[n]
+            for b in range(0, len(idxs), batch_size):
+                chunk = idxs[b:b + batch_size]
+                x = torch.tensor([prompts[i] for i in chunk], dtype=torch.long, device=device)
+                cm = torch.autocast(device_type="cuda", dtype=torch.bfloat16) if use_amp \
+                    else contextlib.nullcontext()
+                with cm:
+                    logits, _ = model(x[:, -ctx:])
+                probs = torch.softmax(logits[:, -1, :].float(), dim=-1)
+                mass = probs.index_select(1, idx).sum(dim=1).tolist()
+                for m, i in zip(mass, chunk):
+                    out[i] = float(m)
+    return out
+
+
 def _decode(tok, ids, specials) -> str:
     size = tok.get_vocab_size() if hasattr(tok, "get_vocab_size") else None
     return tok.decode([i for i in ids if i not in specials and (size is None or i < size)]).strip()
 
 
 def evaluate(model, tok, recs, device: str = "cpu", batch_size: int = 16, max_new: int = MAX_NEW,
-             amp: bool = False) -> list:
-    """One row per record: id, kind, looked_up, query, reply, prediction, abstained, em, f1."""
+             amp: bool = False, calibrate: bool = False) -> list:
+    """One row per record: id, kind, looked_up, query, reply, prediction, abstained, em, f1;
+    with `calibrate`, rows he looked up also get p_abstain, forced_reply, forced_prediction,
+    forced_em, forced_f1 (and answer rows gold_first_banned)."""
     ids_of = {t: tok.token_to_id(t) for t in [dialog.EOT, *dialog.ROLE_TOKENS.values()]}
     if any(v is None for v in ids_of.values()):
         raise SystemExit("tokenizer lacks the reserved turn tokens; use the stage-1 tokenizer from brain.prep")
@@ -152,12 +219,26 @@ def evaluate(model, tok, recs, device: str = "cpu", batch_size: int = 16, max_ne
         outs = greedy_batch(model, second, max_new, (eot,), device, batch_size, amp)
         for i, (toks, _s) in zip(second_at, outs):
             rows[i]["reply"] = _decode(tok, toks, specials)
+        if calibrate:
+            banned = abstain_first_ids(tok)
+            masses = first_step_mass(model, second, banned, device, batch_size, amp)
+            forced = greedy_batch(model, second, max_new, (eot,), device, batch_size, amp, ban_first=banned)
+            for i, m, (toks, _s) in zip(second_at, masses, forced):
+                rows[i]["p_abstain"] = round(m, 6)
+                rows[i]["forced_reply"] = _decode(tok, toks, specials)
+    banned_set = set(abstain_first_ids(tok)) if calibrate else set()
     for row, rec in zip(rows, recs):
         row["abstained"] = lookup_data.abstained(row["reply"])
         row["prediction"] = lookup_data.prediction_from_reply(row["reply"])
         # Only answerable questions have gold answers; for the others "" is the right prediction.
         golds = list(rec.get("gold") or []) if row["kind"] == "answer" else []
         row["em"], row["f1"] = lookup_data.score_answer(row["prediction"], golds)
+        if "forced_reply" in row:
+            row["forced_prediction"] = lookup_data.prediction_from_reply(row["forced_reply"])
+            row["forced_em"], row["forced_f1"] = lookup_data.score_answer(row["forced_prediction"], golds)
+            if row["kind"] == "answer" and golds:
+                g = list(tok.encode(dialog.sanitize(golds[0]), add_special_tokens=False).ids)
+                row["gold_first_banned"] = bool(g) and int(g[0]) in banned_set
     return rows
 
 
@@ -182,12 +263,15 @@ def summarize(rows) -> dict:
            "hasans_f1": _raw_mean(r["f1"] for r in ans), "hasans_em": _raw_mean(r["em"] for r in ans),
            "noans": abst(una), "answerable_abstain": abst(ans), "m3": abst(nf),
            "baseline": (len(una) / len(m2)) if m2 else None}
+    disc = None if raw["noans"] is None or raw["answerable_abstain"] is None \
+        else raw["noans"] - raw["answerable_abstain"]
     metrics = {"records": len(rows), "kinds": dict(kinds), "M2_records": len(m2),
                "M1_lookup_rate": _r(raw["m1"]),
                "lookup_rate_by_kind": {k: _r(looked(v)) for k, v in by.items() if v},
                "M2_f1": _r(raw["m2_f1"]), "M2_em": _r(raw["m2_em"]),
                "HasAns_f1": _r(raw["hasans_f1"]), "HasAns_em": _r(raw["hasans_em"]),
                "NoAns_accuracy": _r(raw["noans"]), "answerable_abstain_rate": _r(raw["answerable_abstain"]),
+               "abstain_discrimination": _r(disc),
                "M3_not_found_abstain": _r(raw["m3"]), "baseline_always_abstain_f1": _r(raw["baseline"]),
                "empty_replies": sum(1 for r in rows if not r["reply"].strip())}
 
@@ -201,34 +285,108 @@ def summarize(rows) -> dict:
     return {"metrics": metrics, "predictions": preds}
 
 
+def auroc(pos, neg):
+    """Probability that a random positive scores above a random negative (ties count half):
+    the Mann-Whitney statistic from average ranks. None when either side is empty."""
+    pos, neg = list(pos), list(neg)
+    if not pos or not neg:
+        return None
+    vals = sorted([(float(v), 1) for v in pos] + [(float(v), 0) for v in neg])
+    rank_sum, i, n = 0.0, 0, len(vals)
+    while i < n:
+        j = i
+        while j + 1 < n and vals[j + 1][0] == vals[i][0]:
+            j += 1
+        avg_rank = (i + j) / 2.0 + 1.0
+        rank_sum += avg_rank * sum(1 for k in range(i, j + 1) if vals[k][1] == 1)
+        i = j + 1
+    npos, nneg = len(pos), len(neg)
+    return (rank_sum - npos * (npos + 1) / 2.0) / (npos * nneg)
+
+
+def best_threshold(rows):
+    """(best M2 F1, threshold) when he answers (with his forced answer) exactly when p_abstain <=
+    threshold and abstains otherwise. The official SQuAD 2.0 find_best_thresh, except that equal
+    p_abstain values are taken together (the official script breaks ties by file order). Start:
+    abstain on everything (threshold None). `rows`: answer and unanswerable rows with p_abstain."""
+    n = len(rows)
+    if not n:
+        return None, None
+    cur = float(sum(1 for r in rows if r["kind"] == "unanswerable"))
+    best, thr = cur, None
+    order = sorted(rows, key=lambda r: r["p_abstain"])
+    i = 0
+    while i < n:
+        j = i
+        while j < n and order[j]["p_abstain"] == order[i]["p_abstain"]:
+            r = order[j]
+            if r["kind"] == "answer":
+                cur += r["forced_f1"]
+            elif r["forced_prediction"]:
+                cur -= 1.0
+            j += 1
+        if cur > best:
+            best, thr = cur, order[i]["p_abstain"]
+        i = j
+    return best / n, thr
+
+
+def calibration_summary(rows) -> dict:
+    """Threshold-free diagnostics from rows that carry p_abstain (see the module doc)."""
+    cal = [r for r in rows if r.get("p_abstain") is not None]
+    by = {k: [r for r in cal if r["kind"] == k] for k in KINDS}
+    ans, una, nf = by["answer"], by["unanswerable"], by["not-found"]
+    m2 = ans + una
+    best, thr = best_threshold(m2)
+    p = lambda rs: [r["p_abstain"] for r in rs]  # noqa: E731
+    return {"records": len(cal),
+            "mean_p_abstain": {k: _r(_raw_mean(p(v))) for k, v in by.items() if v},
+            "auroc_unanswerable_vs_answer": _r(auroc(p(una), p(ans))),
+            "auroc_not_found_vs_answer": _r(auroc(p(nf), p(ans))),
+            "forced_HasAns_f1": _r(_raw_mean(r["forced_f1"] for r in ans)),
+            "forced_HasAns_em": _r(_raw_mean(r["forced_em"] for r in ans)),
+            "forced_NoAns_still_abstained": _r(_raw_mean(0.0 if r["forced_prediction"] else 1.0 for r in una)),
+            "oracle_threshold_M2_f1": _r(best), "oracle_threshold": thr,
+            "always_abstain_f1": _r(len(una) / len(m2)) if m2 else None,
+            "answer_golds_starting_with_a_banned_token": sum(1 for r in ans if r.get("gold_first_banned"))}
+
+
 def pick_samples(rows, recs, per_kind: int) -> list:
     shown, out = collections.Counter(), []
     for row, rec in zip(rows, recs):
         if shown[row["kind"]] >= per_kind:
             continue
         shown[row["kind"]] += 1
-        out.append({"id": row["id"], "kind": row["kind"], "question": rec["messages"][0]["content"],
-                    "result": rec["messages"][2]["content"][:240], "looked_up": row["looked_up"],
-                    "query": row["query"], "reply": row["reply"], "prediction": row["prediction"],
-                    "gold": (rec.get("gold") or [])[:2], "f1": round(row["f1"], 4)})
+        s = {"id": row["id"], "kind": row["kind"], "question": rec["messages"][0]["content"],
+             "result": rec["messages"][2]["content"][:240], "looked_up": row["looked_up"],
+             "query": row["query"], "reply": row["reply"], "prediction": row["prediction"],
+             "gold": (rec.get("gold") or [])[:2], "f1": round(row["f1"], 4)}
+        if "p_abstain" in row:
+            s["p_abstain"], s["forced_reply"] = row["p_abstain"], row["forced_reply"]
+        out.append(s)
     return out
 
 
 def run(dev, tokenizer, ckpt, device: str = "cpu", batch_size: int = 16, limit: int = 0, per_kind: int = 0,
-        samples: int = 6, max_new: int = MAX_NEW, amp: bool = False, rows_out: str = "") -> dict:
+        samples: int = 6, max_new: int = MAX_NEW, amp: bool = False, rows_out: str = "",
+        calibrate: bool = False) -> dict:
     from tokenizers import Tokenizer
     from .model import load_brain
     started = time.time()
     tok = Tokenizer.from_file(str(tokenizer))
     recs = load_records(dev, limit=limit, per_kind=per_kind)
     model, _cfg, blob = load_brain(str(ckpt), device=device)
-    rows = evaluate(model, tok, recs, device=device, batch_size=batch_size, max_new=max_new, amp=amp)
+    rows = evaluate(model, tok, recs, device=device, batch_size=batch_size, max_new=max_new, amp=amp,
+                    calibrate=calibrate)
     res = {"eval": "L1 look-up and abstain (brain.lookup_eval)", "ckpt": str(ckpt), "step": blob.get("step"),
            "tokens": blob.get("tokens"), "dev": Path(str(dev)).name, "params": model.num_params(),
            "settings": {"decoding": "greedy", "max_new_tokens": max_new, "retrieval": "oracle paragraph",
                         "look_ups_per_question": 1, "leading_endoftext": True, "limit": limit,
-                        "per_kind": per_kind, "amp_bf16": bool(amp)}}
+                        "per_kind": per_kind, "amp_bf16": bool(amp), "calibrate": bool(calibrate)}}
     res.update(summarize(rows))
+    if calibrate:
+        res["settings"]["abstain_first_token_ids"] = abstain_first_ids(tok)
+        res["calibration"] = calibration_summary(rows)
     res["samples"] = pick_samples(rows, recs, samples)
     res["seconds"] = round(time.time() - started, 1)
     res["created_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -253,13 +411,17 @@ def main(argv=None) -> dict:
     ap.add_argument("--samples", type=int, default=6)
     ap.add_argument("--max-new", type=int, default=MAX_NEW)
     ap.add_argument("--amp", action="store_true", help="bf16 autocast on cuda (default fp32)")
+    ap.add_argument("--calibrate", action="store_true",
+                    help="also p_abstain, the forced answer and their summary (diagnostic; see the module doc)")
     a = ap.parse_args(argv)
     res = run(Path(a.dev).expanduser(), Path(a.tokenizer).expanduser(), Path(a.ckpt).expanduser(), a.device,
-              a.batch_size, a.limit, a.per_kind, a.samples, a.max_new, a.amp, a.rows_out)
+              a.batch_size, a.limit, a.per_kind, a.samples, a.max_new, a.amp, a.rows_out, a.calibrate)
     if a.out:
         Path(a.out).write_text(json.dumps(res, indent=1), encoding="utf-8")
-    print(json.dumps({"metrics": res["metrics"], "predictions": res["predictions"],
-                      "seconds": res["seconds"]}), flush=True)
+    out = {"metrics": res["metrics"], "predictions": res["predictions"], "seconds": res["seconds"]}
+    if "calibration" in res:
+        out["calibration"] = res["calibration"]
+    print(json.dumps(out), flush=True)
     return res
 
 
