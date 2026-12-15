@@ -5,12 +5,15 @@
 # S1 (configs/base-100m.json) in polite sessions until it is done, then let it talk,
 # write its GGUF, train and score the look-up stage L1 on public SQuAD 2.0 data
 # (configs/l1-lookup-100m.json, brain.lookup_eval), run its calibration diagnostic and
-# T1's paired measure on it, build the stage-2 set from his own
-# turns, train S2 on it (configs/stage2-100m.json), run J1, the chosen-versus-rejected
-# eval (brain.prefeval), and then train the preference stage PS1 (configs/ps1-100m.json,
-# brain.orpo) and score it with the same J1 eval. Every step is skipped when its output
-# already exists, so starting the script again always continues. Start it from Windows so
-# the WSL VM stays up exactly as long as the work runs, for example:
+# T1's paired measure on it, train and score L1b (the look-up stage again, on data with
+# answer-removed twins, with and without stage-1 replay; EXPERIMENTS-2.md), build the
+# stage-2 set from his own turns, train S2 on it (configs/stage2-100m.json), run J1, the
+# chosen-versus-rejected eval (brain.prefeval), train the preference stage PS1
+# (configs/ps1-100m.json, brain.orpo) and score it with the same J1 eval, and then train
+# S2r (stage 2 again with stage-1 replay; EXPERIMENTS-2.md) and score it with J1 too.
+# Every step is skipped when its output already exists, so starting the script again
+# always continues. Start it from Windows so the WSL VM stays up exactly as long as the
+# work runs, for example:
 #   Start-Process -WindowStyle Hidden wsl.exe -ArgumentList '-d','Ubuntu','-u','root','--','bash','/root/mv2-brain/code/scripts/blade_chain.sh'
 # A Windows scheduled task may start it every hour: a second copy exits at once (lock).
 #
@@ -26,10 +29,10 @@
 # if its unit tests pass here, and then the chain restarts itself on it (AUTO_UPDATE=0
 # turns this off). A commit that fails its tests is remembered and never retried.
 # Privacy: his own conversations ($OWN_DATA), the stage-2 set built from them, the
-# stage-2 and preference-stage weights and anything they generate stay on this machine
-# ($ROOT/data, $ROOT/runs, $ROOT/gguf/s2, $ROOT/gguf/s3, $ROOT/private). $ROOT/reports
-# only ever gets counts, losses and scores, plus samples of the stage-1 brain and the
-# look-up stage (both trained on public text only).
+# stage-2, S2r and preference-stage weights and anything they generate stay on this
+# machine ($ROOT/data, $ROOT/runs, $ROOT/gguf/s2, $ROOT/gguf/s2r, $ROOT/gguf/s3,
+# $ROOT/private). $ROOT/reports only ever gets counts, losses and scores, plus samples of
+# the stage-1 brain and the look-up stages (trained on public text only).
 # While it waits for data it pulls the finished dataset from Inspiron itself
 # (brain.fetch: only after Inspiron's prep.done says "exit 0", sha256-checked).
 # Everything it writes stays under $ROOT. Progress: $ROOT/chain.log and $ROOT/reports/.
@@ -42,6 +45,7 @@ OWN_DATA=${OWN_DATA:-/root/mv2-own-model/data}
 DATA2=${DATA2:-$ROOT/data/mv2-dialog-v1}
 RUN2=${RUN2:-$ROOT/runs/stage2-100m-v1}
 CONFIG2=${CONFIG2:-configs/stage2-100m.json}
+RUN2R=${RUN2R:-$ROOT/runs/stage2r-100m-v1}
 RUN3=${RUN3:-$ROOT/runs/ps1-100m-v1}
 CONFIG3=${CONFIG3:-configs/ps1-100m.json}
 L1_RAW=${L1_RAW:-$ROOT/data/squad-lookup-v1-jsonl}
@@ -49,6 +53,10 @@ L1_DATA=${L1_DATA:-$ROOT/data/squad-lookup-v1}
 L1_RUN=${L1_RUN:-$ROOT/runs/l1-lookup-100m-v1}
 L1_CONFIG=${L1_CONFIG:-configs/l1-lookup-100m.json}
 L1_PAIRED=${L1_PAIRED:-$ROOT/data/squad-lookup-v2-dev}
+L1B_RAW=${L1B_RAW:-$ROOT/data/squad-lookup-v2-jsonl}
+L1B_DATA=${L1B_DATA:-$ROOT/data/squad-lookup-v2}
+L1B_T=${L1B_T:-$ROOT/runs/l1b-t-100m-v1}
+L1B_TR=${L1B_TR:-$ROOT/runs/l1b-tr-100m-v1}
 SESSION_HOURS=${SESSION_HOURS:-3}
 MAX_WALL_HOURS=${MAX_WALL_HOURS:-336}
 DATA_WAIT_HOURS=${DATA_WAIT_HOURS:-36}
@@ -201,6 +209,28 @@ run_sessions() {
   done
 }
 
+# lookup_score LABEL CKPT DEV OUT_JSON CAL_FLAG MINUTES
+# One brain.lookup_eval pass on the card (public data and public-text weights only), at most
+# two tries per output, never in or near the quiet window; OUT_JSON appears only on exit 0.
+lookup_score() {
+  local label=$1 ckpt=$2 dev=$3 out=$4 cal=$5 need=$6 tries rc
+  [ -f "$out" ] && return 0
+  [ -f "$ckpt" ] && [ -f "$dev" ] || return 1
+  tries=$(cat "$out.tries" 2>/dev/null || echo 0)
+  [ "$tries" -lt 2 ] || return 1
+  echo $((tries + 1)) > "$out.tries"
+  while own_cycle_busy || [ "$(minutes_before_quiet)" -lt "$need" ]; do sleep 600; done
+  say "$label starting"
+  nice -n 10 "$PY" -m brain.lookup_eval "$dev" --tokenizer "$DATA/tokenizer.json" \
+    --ckpt "$ckpt" --device cuda --batch-size 16 $cal \
+    --out "$out.part" --rows-out "${out%.json}-rows.jsonl" \
+    > "${out%.json}.log" 2> "${out%.json}.err"
+  rc=$?
+  [ "$rc" -eq 0 ] && mv "$out.part" "$out"
+  say "$label exit $rc"
+  return "$rc"
+}
+
 # 3. S1 sessions until summary.json says done.
 run_sessions S1 s1 "$RUN" "$CONFIG" "$DATA"
 
@@ -285,7 +315,8 @@ if run_done "$RUN"; then
   # dev-paired.jsonl, every answerable dev question followed by the same question with the
   # answer's sentences left out of what came back, with --calibrate. A diagnostic beside the
   # frozen L1 score (public data); it tells whether the 97.5M brain, trained without twins,
-  # reads whether the answer is there. Needs brain.lookup_eval v0.1.15.
+  # reads whether the answer is there. Needs brain.lookup_eval v0.1.15. It is also L1b's
+  # reference (EXPERIMENTS-2.md, B1).
   if run_done "$L1_RUN" && [ -f "$REPORTS/l1-eval.json" ] && [ ! -f "$REPORTS/l1-paired.json" ] \
      && grep -q 'def paired_discrimination' "$ROOT/code/brain/lookup_eval.py" \
      && [ -f "$ROOT/data/squad2/dev-v2.0.json" ]; then
@@ -306,6 +337,43 @@ if run_done "$RUN"; then
       rc=$?
       [ "$rc" -eq 0 ] && mv "$REPORTS/l1-paired.json.part" "$REPORTS/l1-paired.json"
       say "L1 paired eval exit $rc"
+    fi
+  fi
+
+  # 4e. L1b (EXPERIMENTS-2.md, frozen 2026-12-15 before any L1b data, training or scoring):
+  # the look-up stage again at 97.5M, from S1's best weights with L1's exact settings
+  # (configs/l1-lookup-100m.json), on squad-lookup-v2 (brain.lookup_data v0.1.15, the T1
+  # build: 35% answer-removed twins, kind "missing"). Arm T: twins. Arm TR: twins plus one
+  # step in 4 of stage-1 text (--replay-every 4). Each arm is scored on v1 dev.jsonl (the
+  # frozen L1 measures) and on dev-paired.jsonl with --calibrate. Public data and
+  # public-text weights only. Best effort: nothing here stops the chain.
+  if run_done "$L1_RUN" && [ -f "$REPORTS/l1-eval.json" ] \
+     && grep -q 'def paired_discrimination' "$ROOT/code/brain/lookup_eval.py" \
+     && [ -f "$ROOT/data/squad2/train-v2.0.json" ] && [ -f "$ROOT/data/squad2/dev-v2.0.json" ]; then
+    if [ ! -f "$L1B_RAW/manifest.json" ]; then
+      "$PY" -m brain.lookup_data build --train "$ROOT/data/squad2/train-v2.0.json" --dev "$ROOT/data/squad2/dev-v2.0.json" \
+        --out "$L1B_RAW" --twin-pct 35 --paired-dev > "$REPORTS/l1b-build.json" 2> "$REPORTS/l1b-build.err"
+      say "L1b data build exit $?"
+    fi
+    if [ -f "$L1B_RAW/manifest.json" ] && [ ! -f "$L1B_DATA/manifest.json" ]; then
+      nice -n 10 "$PY" -m brain.dialog build "$L1B_RAW/train.jsonl" --tokenizer "$DATA/tokenizer.json" \
+        --out "$L1B_DATA" --version squad-lookup-v2 > "$REPORTS/l1b-tokens.json" 2> "$REPORTS/l1b-tokens.err"
+      say "L1b token build exit $?"
+    fi
+    if [ -f "$L1B_DATA/manifest.json" ]; then
+      cp "$L1B_RAW/manifest.json" "$REPORTS/l1b-data-manifest.json" 2>/dev/null
+      run_sessions L1b-t l1b-t "$L1B_T" "$L1_CONFIG" "$L1B_DATA" --init-from "$RUN/best.pt"
+      if run_done "$L1B_T"; then
+        cp "$L1B_T/minimal_pairs.json" "$REPORTS/l1b-t-minimal-pairs.json" 2>/dev/null
+        lookup_score "L1b-t eval" "$L1B_T/best.pt" "$L1_RAW/dev.jsonl" "$REPORTS/l1b-t-eval.json" "" 45
+        lookup_score "L1b-t paired" "$L1B_T/best.pt" "$L1B_RAW/dev-paired.jsonl" "$REPORTS/l1b-t-paired.json" "--calibrate" 90
+      fi
+      run_sessions L1b-tr l1b-tr "$L1B_TR" "$L1_CONFIG" "$L1B_DATA" --init-from "$RUN/best.pt" --replay-data "$DATA" --replay-every 4
+      if run_done "$L1B_TR"; then
+        cp "$L1B_TR/minimal_pairs.json" "$REPORTS/l1b-tr-minimal-pairs.json" 2>/dev/null
+        lookup_score "L1b-tr eval" "$L1B_TR/best.pt" "$L1_RAW/dev.jsonl" "$REPORTS/l1b-tr-eval.json" "" 45
+        lookup_score "L1b-tr paired" "$L1B_TR/best.pt" "$L1B_RAW/dev-paired.jsonl" "$REPORTS/l1b-tr-paired.json" "--calibrate" 90
+      fi
     fi
   fi
 
@@ -386,6 +454,38 @@ if run_done "$RUN"; then
           rc=$?
           [ "$rc" -eq 0 ] && date -u +%FT%TZ > "$ROOT/gguf/s3/done"
           say "PS1 GGUF export exit $rc"
+        fi
+      fi
+    fi
+
+    # 10. S2r (EXPERIMENTS-2.md, frozen 2026-12-15 before any S2r run): stage 2 again from
+    # S1's best weights, on the same set with S2's exact settings (configs/stage2-100m.json),
+    # plus one step in 2 of stage-1 text (--replay-every 2), because S2 lost 0.119 of
+    # BLiMP-fast (its P3 failed, and S2's rule says the next stage-2 run mixes stage-1 text
+    # back in). Then J1 with S1, S2 and S2r side by side, and S2r's GGUF. Private like S2:
+    # the weights, GGUF and samples stay here; reports get counts and scores only.
+    if [ -d "$OWN_DATA" ] && [ -f "$DATA2/manifest.json" ]; then
+      run_sessions S2r s2r "$RUN2R" "$CONFIG2" "$DATA2" --init-from "$RUN/best.pt" --replay-data "$DATA" --replay-every 2
+      if run_done "$RUN2R"; then
+        cp "$RUN2R/minimal_pairs.json" "$REPORTS/s2r-minimal-pairs.json" 2>/dev/null
+        if [ ! -f "$REPORTS/j1-prefeval-s2r.json" ]; then
+          mkdir -p "$ROOT/private"
+          say "J1 on S2r starting"
+          nice -n 10 "$PY" -m brain.prefeval "$OWN_DATA" --tokenizer "$DATA/tokenizer.json" \
+            --ckpt "s1=$RUN/best.pt" --ckpt "s2=$RUN2/best.pt" --ckpt "s2r=$RUN2R/best.pt" \
+            --device cpu --split val --val-frac 0.02 \
+            --out "$REPORTS/j1-prefeval-s2r.json.part" > "$ROOT/private/j1-s2r.log" 2> "$ROOT/private/j1-s2r.err"
+          rc=$?
+          [ "$rc" -eq 0 ] && mv "$REPORTS/j1-prefeval-s2r.json.part" "$REPORTS/j1-prefeval-s2r.json"
+          say "J1 on S2r exit $rc"
+        fi
+        if [ ! -f "$ROOT/gguf/s2r/done" ]; then
+          mkdir -p "$ROOT/gguf/s2r" "$ROOT/private"
+          nice -n 10 "$PY" -m brain.gguf_export --ckpt "$RUN2R/best.pt" --tokenizer "$DATA/tokenizer.json" \
+            --out "$ROOT/gguf/s2r/mv2-brain-v0r.gguf" --name mv2-brain-v0r > "$ROOT/private/s2r-gguf.log" 2>&1
+          rc=$?
+          [ "$rc" -eq 0 ] && date -u +%FT%TZ > "$ROOT/gguf/s2r/done"
+          say "S2r GGUF export exit $rc"
         fi
       fi
     fi
