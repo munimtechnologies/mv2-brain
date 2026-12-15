@@ -1,0 +1,46 @@
+{
+ "version": "squad-lookup-v2",
+ "kind": "stage-2 dialogue (private: never publish this folder)",
+ "tokenizer_sha256": "3112ec3b0f91df8327539019ec9446b67756388f4e32fc274e6e50878cd87968",
+ "val_frac": 0.02,
+ "split_rule": "crc32(sha1 of the normalized conversation) % 100000 < val_frac*100000 -> val",
+ "shapes_selected": [
+  "preference",
+  "messages",
+  "sharegpt",
+  "prompt-response",
+  "alpaca"
+ ],
+ "shapes_used": {
+  "messages": 155960
+ },
+ "dedupe": true,
+ "splits": {
+  "train": {
+   "conversations": 152806,
+   "tokens": 21387498,
+   "trained_tokens": 4030368,
+   "sha256_bin": "4c57ee47646948cb59db47b5e06f29600371bfb0c0c98d81e1363300f49ec387",
+   "sha256_mask": "0b705d579b0ae52ad427739947b3c161817493df24157c4507110ce5b617bf7a"
+  },
+  "val": {
+   "conversations": 3154,
+   "tokens": 440731,
+   "trained_tokens": 82189,
+   "sha256_bin": "db1abaacb8f8f12751b0af3d2a2b059cb803d002955e9531046bd0d76d839cd6",
+   "sha256_mask": "d203926ddeae3d8de83f20ef1f5762675db4ed4f466f298ebad18d6dd8e2dec3"
+  }
+ },
+ "roles": {
+  "user": 155960,
+  "lookup": 155960,
+  "result": 155960,
+  "mv2": 155960
+ },
+ "skipped": {
+  "duplicate": 24
+ },
+ "token_dtype": "uint16 little-endian; mask uint8 (1 = trained)",
+ "seconds": 90.7,
+ "created_utc": "2026-12-12T09:27:20Z"
+}

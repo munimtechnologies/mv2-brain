@@ -1,0 +1,19 @@
+{
+ "what": "Numbers read from the Blade's /root/mv2-brain/reports by a read-only agent thread (hands goal of 2026-12-12, report completed 2026-12-12T10:19:15Z), transcribed by hand. Public scores and counts only. The report files themselves are still to be copied into results/.",
+ "licence": "CC BY 4.0",
+ "s1_summary": {"status": "done", "step": 19836, "total_steps": 19836, "tokens": 1299972096, "params": 97536768,
+                "best_val_loss": 2.6359, "device": "cuda", "dtype": "bf16", "optimizer": "adamw",
+                "session_hours": 2.823, "peak_gb": 3.37, "blimp_fast": 0.7633, "supplement_fast": 0.664,
+                "note": "session_hours is the last session's, not the whole run's"},
+ "s1_progress_sample": {"note": "12 of the 81 evaluation lines (step: val_loss); the full file is reports/s1-progress.jsonl",
+                        "250": 4.3728, "1000": 3.251, "2000": 2.9744, "4000": 2.812, "6000": 2.7413, "8000": 2.6989,
+                        "10000": 2.6723, "12000": 2.6536, "14250": 2.6359, "16000": 2.6391, "18000": 2.6455, "19836": 2.6477},
+ "s1_minimal_pairs": {"step": 14250, "tokens": 933888000, "blimp_macro": 0.7633, "supplement_macro": 0.664},
+ "l1_calib": "not present at the time (reports/l1-calib.tries existed, no .err)",
+ "l1_paired": "not present at the time",
+ "s2_summary": {"status": "done", "step": 17134, "total_steps": 17134, "best_val_loss": 2.4201,
+                "val_loss_at_start": 5.1029, "blimp_fast": 0.644, "supplement_fast": 0.676},
+ "j1_prefeval_top_level": {"val_frac": 0.02, "pairs_scored": 210, "novel_pairs": 198,
+                           "rejected_seen_as_chosen_in_train": 16, "seconds": 954.3,
+                           "note": "accuracies (models.*) not read yet"}
+}

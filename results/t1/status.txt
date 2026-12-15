@@ -1,0 +1,14 @@
+2026-12-12T08:57:36Z dell_t1 started (code 6d1dae5)
+2026-12-12T08:57:38Z L1p-c starting
+2026-12-12T09:25:07Z L1p-c exit 0
+2026-12-12T09:25:48Z v2 data build exit 0
+2026-12-12T09:27:20Z v2 token build exit 0
+2026-12-12T10:04:51Z t1-l1p-paired exit -1
+2026-12-12T10:04:51Z T1 arm a training starting
+2026-12-12T10:49:22Z T1 arm a training exit -1
+2026-12-12T11:08:12Z t1a-eval exit 1
+2026-12-12T12:19:57Z t1a-paired exit 0
+2026-12-12T12:19:57Z T1 arm b training starting
+2026-12-12T14:14:15Z T1 arm b training exit 0
+2026-12-12T14:33:52Z t1b-eval exit -1
+2026-12-12T15:43:51Z t1b-paired exit 0

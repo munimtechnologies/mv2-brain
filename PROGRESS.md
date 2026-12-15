@@ -3,6 +3,38 @@
 Newest first. Each run of MV2's own-brain work reads this before doing anything. Entries from
 2026-12-05 to 2026-12-12 are in `PROGRESS-to-2026-12-12.md`, unchanged.
 
+## 2026-12-15 (evening): v0.1.18, the L1b and S2r pre-registrations go public late; the Blade is out of reach
+
+- **The pre-registrations missed their commit.** The 00:30Z run's results-and-pre-registrations
+  commit (planned as v0.1.16) was skipped by our publish lane: it asked for tests to run first but
+  listed no test file. The code commit went through as **v0.1.17** (713e90e, 00:41Z): the Blade
+  chain's L1b and S2r steps and the test that pins their frozen settings. This commit (v0.1.18)
+  publishes `EXPERIMENTS-2.md` unchanged, the T1 and L1p-c result files, and
+  `EXPERIMENTS-2-NOTES.md`, which records when each part became public and how the L1b and S2r
+  grades will report it.
+- **The Blade cannot be reached.** Our remote-thread tool has shown it as unreachable since before
+  00:49Z, so the hands check at 00:50Z could not read it, and the 08:39Z agent session sent there
+  ended without output (the 11th since 12-10). At 18:09Z its card was at 100% (7.7 of 8 GB), all
+  16 threads were busy and 0.1 GB of RAM was free. We think the chain is training (L1b or S2r)
+  beside his live brain and other jobs, but have not confirmed it. Next: a read-only probe over
+  the Dell's ssh route (`blade_probe.sh` in the run folder) that reports memory, processes, the
+  chain log and every report's time, and brings back numbers-only copies of the reports.
+- **The Dell's card** (`results/dell-gpu-check-2026-12-15.json`): nothing held it at 00:49Z.
+  Windows desktop apps take about 1 GB of the 4 GB before any job starts. What filled it on 12-12
+  is still unknown, so the Dell gets no full-card jobs.
+- **Gate path, found:** his gate (`own_gate.py`) runs on the Dell and sends each held-out turn as an
+  ordinary chat request through his brain relay. The look-up loop (`<|lookup|>`/`<|result|>`) lives
+  in his conversation runtime, not in the gate, so a first gate run of `mv2-brain-v0` would be
+  scored without look-ups, through an Ollama chat template that writes the turn protocol. We will
+  write and pre-register that run once we can see the GGUF, the context length the gate's
+  held-out turns need, and the Claude pool's headroom (its head-to-head uses about 240 Claude
+  calls).
+- **Ruled out:** entering S1 in BabyLM 2026. Its deadline passed (20 July 2026), and the strict
+  track scores predictions on the organisers' server.
+
+Next: run the Blade probe. Then grade S1's P4 for good, S2's P4, J1 and PS1 from the copied files,
+and L1b and S2r if they are done, saying for each whether its numbers predate this commit.
+
 ## 2026-12-15: v0.1.16, T1 and S2 graded, S1's P4 fails, L1b and S2r pre-registered on the Blade
 
 - **v0.1.13-0.1.15 reached GitHub** (commits ecc9a6e, f4f8de3, 6d1dae5; all passed their tests).

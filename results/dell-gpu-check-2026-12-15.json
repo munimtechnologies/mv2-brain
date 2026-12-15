@@ -1,0 +1,11 @@
+{
+ "what": "Which process held all 4 GB of the Dell's GTX 1050 on 2026-12-12, when three of MV2's 17M evaluations and one training run died of CUDA out-of-memory? A read-only check by his hands on the Dell.",
+ "checked_utc": "2026-12-15T00:49:20Z",
+ "card": {"utilization_pct": 0, "memory_used_mib": 926, "memory_total_mib": 4096},
+ "gpu_memory_by_process_mib": {"dwm (Windows desktop compositor)": 551, "explorer": 254, "csrss": 113, "MT Code": 71, "copilotapp": 46, "chrome": 30, "NVIDIA Overlay": 25, "other": 20},
+ "python_or_ollama_holding_gpu_memory": false,
+ "dell_free_ram_gb": 2.62,
+ "finding": "Nothing held the card on 2026-12-15 00:49Z. About 1 GB of the 4 GB card is taken by Windows desktop apps before any job starts. The process that filled the card on 2026-12-12 (09:17, 09:42 and 14:31Z) was not running and is still unknown. A python crash dialog was open on the desktop.",
+ "decision": "No full-card jobs on the Dell. Any Dell GPU job plans for at most about 3 GB, waits for free memory and retries.",
+ "licence": "CC BY 4.0. Carried out with AI agents working in MV2's name."
+}

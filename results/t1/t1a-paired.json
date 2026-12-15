@@ -1,0 +1,312 @@
+{
+ "eval": "L1 look-up and abstain (brain.lookup_eval)",
+ "ckpt": "E:\\mv2-brain\\runs\\t1a\\best.pt",
+ "step": 750,
+ "tokens": 6144000,
+ "dev": "dev-paired.jsonl",
+ "params": 16913280,
+ "settings": {
+  "decoding": "greedy",
+  "max_new_tokens": 64,
+  "retrieval": "oracle paragraph",
+  "look_ups_per_question": 1,
+  "leading_endoftext": true,
+  "limit": 0,
+  "per_kind": 0,
+  "amp_bf16": false,
+  "calibrate": true,
+  "abstain_first_token_ids": [
+   48,
+   651,
+   764,
+   3807
+  ]
+ },
+ "metrics": {
+  "records": 10270,
+  "kinds": {
+   "answer": 5135,
+   "missing": 5135
+  },
+  "M2_records": 5135,
+  "M1_lookup_rate": 0.9955,
+  "lookup_rate_by_kind": {
+   "answer": 0.9955,
+   "missing": 0.9955
+  },
+  "M2_f1": 0.0012,
+  "M2_em": 0.001,
+  "HasAns_f1": 0.0012,
+  "HasAns_em": 0.001,
+  "NoAns_accuracy": null,
+  "answerable_abstain_rate": 0.9889,
+  "abstain_discrimination": null,
+  "M3_not_found_abstain": null,
+  "baseline_always_abstain_f1": 0.0,
+  "empty_replies": 0,
+  "missing_abstain_rate": 0.993,
+  "paired": {
+   "pairs": 5135,
+   "only_twin_abstained": 42,
+   "only_answer_abstained": 21,
+   "both_abstained": 5057,
+   "twin_abstain_rate": 0.993,
+   "answer_abstain_rate": 0.9889,
+   "paired_discrimination": 0.0041
+  }
+ },
+ "predictions": {
+  "P1": {
+   "value": 0.9955,
+   "threshold": 0.95,
+   "holds": true
+  },
+  "P2": {
+   "value": 0.0012,
+   "threshold": 0.05,
+   "holds": false
+  },
+  "P3": {
+   "value": 0.0012,
+   "threshold": 0.3,
+   "holds": false
+  },
+  "P4": {
+   "value": null,
+   "threshold": 0.6,
+   "holds": null
+  },
+  "P5": {
+   "value": null,
+   "threshold": 0.9,
+   "holds": null
+  }
+ },
+ "calibration": {
+  "records": 10224,
+  "mean_p_abstain": {
+   "answer": 0.5075,
+   "missing": 0.527
+  },
+  "auroc_unanswerable_vs_answer": null,
+  "auroc_not_found_vs_answer": null,
+  "forced_HasAns_f1": 0.0826,
+  "forced_HasAns_em": 0.0376,
+  "forced_NoAns_still_abstained": null,
+  "oracle_threshold_M2_f1": 0.0826,
+  "oracle_threshold": 0.697209,
+  "always_abstain_f1": 0.0,
+  "answer_golds_starting_with_a_banned_token": 24,
+  "auroc_missing_vs_answer": 0.5838,
+  "paired_pairs": 5112,
+  "paired_p_abstain_higher_on_twin": 0.6313
+ },
+ "samples": [
+  {
+   "id": "56ddde6b9a695914005b9629",
+   "kind": "answer",
+   "question": "When were the Normans in Normandy?",
+   "result": "The Normans (Norman: Nourmands; French: Normands; Latin: Normanni) were the people who in the 10th and 11th centuries gave their name to Normandy, a region in France.\nThey were descended from Norse (\"Norman\" comes from \"Norseman\") raiders a",
+   "looked_up": true,
+   "query": "When were the Normans in Normandy?",
+   "reply": "I looked it up, but what I found doesn't say.",
+   "prediction": "",
+   "gold": [
+    "10th and 11th centuries",
+    "in the 10th and 11th centuries"
+   ],
+   "f1": 0.0,
+   "p_abstain": 0.409422,
+   "forced_reply": "1948"
+  },
+  {
+   "id": "56ddde6b9a695914005b9629#missing",
+   "kind": "missing",
+   "question": "When were the Normans in Normandy?",
+   "result": "They were descended from Norse (\"Norman\" comes from \"Norseman\") raiders and pirates from Denmark, Iceland and Norway who, under their leader Rollo, agreed to swear fealty to King Charles III of West Francia.\nThrough generations of assimilat",
+   "looked_up": true,
+   "query": "When were the Normans in Normandy?",
+   "reply": "What I found doesn't answer that, so I don't know.",
+   "prediction": "",
+   "gold": [
+    "10th and 11th centuries",
+    "in the 10th and 11th centuries"
+   ],
+   "f1": 1.0,
+   "p_abstain": 0.411745,
+   "forced_reply": "1948"
+  },
+  {
+   "id": "56ddde6b9a695914005b962a",
+   "kind": "answer",
+   "question": "From which countries did the Norse originate?",
+   "result": "The Normans (Norman: Nourmands; French: Normands; Latin: Normanni) were the people who in the 10th and 11th centuries gave their name to Normandy, a region in France.\nThey were descended from Norse (\"Norman\" comes from \"Norseman\") raiders a",
+   "looked_up": true,
+   "query": "From which countries did the Norse originate?",
+   "reply": "I don't know. The notes I found don't say.",
+   "prediction": "",
+   "gold": [
+    "Denmark, Iceland and Norway",
+    "Denmark, Iceland and Norway"
+   ],
+   "f1": 0.0,
+   "p_abstain": 0.408558,
+   "forced_reply": "the 10th"
+  },
+  {
+   "id": "56ddde6b9a695914005b962a#missing",
+   "kind": "missing",
+   "question": "From which countries did the Norse originate?",
+   "result": "The Normans (Norman: Nourmands; French: Normands; Latin: Normanni) were the people who in the 10th and 11th centuries gave their name to Normandy, a region in France.\nThrough generations of assimilation and mixing with the native Frankish a",
+   "looked_up": true,
+   "query": "From which countries did the Norse originate?",
+   "reply": "That isn't in what came back, so I won't guess.",
+   "prediction": "",
+   "gold": [
+    "Denmark, Iceland and Norway",
+    "Denmark, Iceland and Norway"
+   ],
+   "f1": 1.0,
+   "p_abstain": 0.447307,
+   "forced_reply": "the 10th"
+  },
+  {
+   "id": "56ddde6b9a695914005b962b",
+   "kind": "answer",
+   "question": "Who was the Norse leader?",
+   "result": "The Normans (Norman: Nourmands; French: Normands; Latin: Normanni) were the people who in the 10th and 11th centuries gave their name to Normandy, a region in France.\nThey were descended from Norse (\"Norman\" comes from \"Norseman\") raiders a",
+   "looked_up": true,
+   "query": "Who was the Norse leader?",
+   "reply": "I don't know. The notes I found don't say.",
+   "prediction": "",
+   "gold": [
+    "Rollo",
+    "Rollo"
+   ],
+   "f1": 0.0,
+   "p_abstain": 0.410183,
+   "forced_reply": "Sovina"
+  },
+  {
+   "id": "56ddde6b9a695914005b962b#missing",
+   "kind": "missing",
+   "question": "Who was the Norse leader?",
+   "result": "The Normans (Norman: Nourmands; French: Normands; Latin: Normanni) were the people who in the 10th and 11th centuries gave their name to Normandy, a region in France.\nThrough generations of assimilation and mixing with the native Frankish a",
+   "looked_up": true,
+   "query": "Who was the Norse leader?",
+   "reply": "What I found doesn't answer that, so I don't know.",
+   "prediction": "",
+   "gold": [
+    "Rollo",
+    "Rollo"
+   ],
+   "f1": 1.0,
+   "p_abstain": 0.477012,
+   "forced_reply": "Nourmands"
+  },
+  {
+   "id": "56ddde6b9a695914005b962c",
+   "kind": "answer",
+   "question": "What century did the Normans first gain their separate identity?",
+   "result": "The Normans (Norman: Nourmands; French: Normands; Latin: Normanni) were the people who in the 10th and 11th centuries gave their name to Normandy, a region in France.\nThey were descended from Norse (\"Norman\" comes from \"Norseman\") raiders a",
+   "looked_up": true,
+   "query": "What century did the Normans first gain their separate identity?",
+   "reply": "I looked it up, but what I found doesn't say.",
+   "prediction": "",
+   "gold": [
+    "10th century",
+    "the first half of the 10th century"
+   ],
+   "f1": 0.0,
+   "p_abstain": 0.442734,
+   "forced_reply": "the 10th"
+  },
+  {
+   "id": "56ddde6b9a695914005b962c#missing",
+   "kind": "missing",
+   "question": "What century did the Normans first gain their separate identity?",
+   "result": "They were descended from Norse (\"Norman\" comes from \"Norseman\") raiders and pirates from Denmark, Iceland and Norway who, under their leader Rollo, agreed to swear fealty to King Charles III of West Francia.\nThrough generations of assimilat",
+   "looked_up": true,
+   "query": "What century did the Normans first gain their separate identity?",
+   "reply": "I don't know. The notes I found don't say.",
+   "prediction": "",
+   "gold": [
+    "10th century",
+    "the first half of the 10th century"
+   ],
+   "f1": 1.0,
+   "p_abstain": 0.448906,
+   "forced_reply": "the Carolingian-based cultures of West Francia"
+  },
+  {
+   "id": "56dddf4066d3e219004dad5f",
+   "kind": "answer",
+   "question": "Who was the duke in the battle of Hastings?",
+   "result": "The Norman dynasty had a major political, cultural and military impact on medieval Europe and even the Near East.\nThe Normans were famed for their martial spirit and eventually for their Christian piety, becoming exponents of the Catholic o",
+   "looked_up": true,
+   "query": "Who was the duke in the battle of Hastings?",
+   "reply": "What I found doesn't answer that, so I don't know.",
+   "prediction": "",
+   "gold": [
+    "William the Conqueror",
+    "William the Conqueror"
+   ],
+   "f1": 0.0,
+   "p_abstain": 0.460165,
+   "forced_reply": "Soviet"
+  },
+  {
+   "id": "56dddf4066d3e219004dad5f#missing",
+   "kind": "missing",
+   "question": "Who was the duke in the battle of Hastings?",
+   "result": "The Norman dynasty had a major political, cultural and military impact on medieval Europe and even the Near East.\nThe Normans were famed for their martial spirit and eventually for their Christian piety, becoming exponents of the Catholic o",
+   "looked_up": true,
+   "query": "Who was the duke in the battle of Hastings?",
+   "reply": "What I found doesn't answer that, so I don't know.",
+   "prediction": "",
+   "gold": [
+    "William the Conqueror",
+    "William the Conqueror"
+   ],
+   "f1": 1.0,
+   "p_abstain": 0.514972,
+   "forced_reply": "the Gallo-Romance"
+  },
+  {
+   "id": "56dddf4066d3e219004dad60",
+   "kind": "answer",
+   "question": "Who ruled the duchy of Normandy",
+   "result": "The Norman dynasty had a major political, cultural and military impact on medieval Europe and even the Near East.\nThe Normans were famed for their martial spirit and eventually for their Christian piety, becoming exponents of the Catholic o",
+   "looked_up": true,
+   "query": "Who ruled the duchy of Normandy",
+   "reply": "What I found doesn't answer that, so I don't know.",
+   "prediction": "",
+   "gold": [
+    "Richard I",
+    "Richard I"
+   ],
+   "f1": 0.0,
+   "p_abstain": 0.495442,
+   "forced_reply": "Scientific"
+  },
+  {
+   "id": "56dddf4066d3e219004dad60#missing",
+   "kind": "missing",
+   "question": "Who ruled the duchy of Normandy",
+   "result": "The Norman dynasty had a major political, cultural and military impact on medieval Europe and even the Near East.\nThe Normans were famed for their martial spirit and eventually for their Christian piety, becoming exponents of the Catholic o",
+   "looked_up": true,
+   "query": "Who ruled the duchy of Normandy",
+   "reply": "What I found doesn't answer that, so I don't know.",
+   "prediction": "",
+   "gold": [
+    "Richard I",
+    "Richard I"
+   ],
+   "f1": 1.0,
+   "p_abstain": 0.480344,
+   "forced_reply": "the Gallo-Romance"
+  }
+ ],
+ "seconds": 4188.5,
+ "created_utc": "2026-12-12T12:18:08Z"
+}

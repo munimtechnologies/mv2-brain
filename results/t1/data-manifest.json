@@ -1,0 +1,88 @@
+{
+ "version": "squad-lookup-v2",
+ "source": "SQuAD 2.0 (Rajpurkar, Jia and Liang 2018), CC BY-SA 4.0; this derived data is CC BY-SA 4.0",
+ "kind": "stage-3 look-up conversations (public data; dialog.py 'messages' shape)",
+ "max_result_chars": 600,
+ "top_k": 3,
+ "not_found_pct": 10,
+ "not_found_rule": "crc32('nf:' + id) % 100 < not_found_pct, answerable questions only",
+ "twin_pct": 35,
+ "twin_rule": "crc32('tw:' + id) % 100 < twin_pct, answer records of the training split only; the twin leaves out the answer's sentence and every sentence holding a gold answer",
+ "splits": {
+  "train": {
+   "records": 155984,
+   "kinds": {
+    "answer": 77365,
+    "missing": 26431,
+    "not-found": 8690,
+    "unanswerable": 43498
+   },
+   "skipped": {
+    "answer-cut": 766,
+    "twin-empty": 882
+   },
+   "articles": 442,
+   "result_chars": {
+    "n": 155984,
+    "p10": 224,
+    "p50": 415,
+    "p90": 551,
+    "max": 600
+   },
+   "answer_chars": {
+    "n": 77365,
+    "p10": 4,
+    "p50": 14,
+    "p90": 42,
+    "max": 239
+   },
+   "source": "train-v2.0.json",
+   "source_sha256": "68dcfbb971bd3e96d5b46c7177b16c1a4e7d4bdef19fb204502738552dede002",
+   "jsonl_sha256": "14009e86e6ad7dc911c65c92ac947465cbaabde81531d0f61c24e0dbd737233b"
+  },
+  "dev": {
+   "records": 11826,
+   "kinds": {
+    "not-found": 573,
+    "answer": 5308,
+    "unanswerable": 5945
+   },
+   "skipped": {
+    "answer-cut": 47
+   },
+   "articles": 35,
+   "result_chars": {
+    "n": 11826,
+    "p10": 272,
+    "p50": 438,
+    "p90": 561,
+    "max": 600
+   },
+   "answer_chars": {
+    "n": 5308,
+    "p10": 4,
+    "p50": 14,
+    "p90": 44,
+    "max": 160
+   },
+   "source": "dev-v2.0.json",
+   "source_sha256": "80a5225e94905956a6446d296ca1093975c4d3b3260f1d6c8f68bc2ab77182d8",
+   "jsonl_sha256": "3f3901c8701bdcfc18133a83bc34bca89cf61e071a072bcc795fe87d02653bae",
+   "articles_also_in_train": 0
+  },
+  "dev_paired": {
+   "pairs": 5135,
+   "records": 10270,
+   "twin_result_chars": {
+    "n": 5135,
+    "p10": 235,
+    "p50": 392,
+    "p90": 529,
+    "max": 600
+   },
+   "jsonl_sha256": "2baf610a80f94bed858417703e96910cab413195ca118d37ad3f27ce6668a512"
+  }
+ },
+ "seconds": 40.9,
+ "created_utc": "2026-12-12T09:25:48Z"
+}
