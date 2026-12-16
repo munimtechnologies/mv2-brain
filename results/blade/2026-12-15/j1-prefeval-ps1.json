@@ -1,0 +1,315 @@
+{
+ "eval": null,
+ "split": "val",
+ "val_frac": 0.02,
+ "counts": {
+  "records": 132680,
+  "skipped": {
+   "not-preference": 29332,
+   "train-split": 74079,
+   "no-rejected": 28199
+  },
+  "duplicate_pairs": 860,
+  "pairs": 210,
+  "train_chosen_replies": 14451
+ },
+ "pairs_scored": 210,
+ "novel_pairs": 198,
+ "rejected_seen_as_chosen_in_train": 16,
+ "origins": {
+  "best_of_n": 7,
+  "claude_best": 40,
+  "claude_edit": 142,
+  "feedback_dsat": 17,
+  "practice_pair": 4
+ },
+ "reply_tokens": {
+  "chosen_mean": 39.5,
+  "rejected_mean": 43.1
+ },
+ "baselines": {
+  "shorter_wins": {
+   "n": 205,
+   "right": 108,
+   "acc": 0.5268,
+   "ci95": [
+    0.4586,
+    0.5941
+   ]
+  },
+  "longer_wins": {
+   "n": 205,
+   "right": 97,
+   "acc": 0.4732,
+   "ci95": [
+    0.4059,
+    0.5414
+   ]
+  },
+  "equal_length": 5
+ },
+ "models": {
+  "s1": {
+   "mean_per_token": {
+    "n": 210,
+    "right": 98,
+    "acc": 0.4667,
+    "ci95": [
+     0.4004,
+     0.5341
+    ]
+   },
+   "total": {
+    "n": 210,
+    "right": 107,
+    "acc": 0.5095,
+    "ci95": [
+     0.4423,
+     0.5764
+    ]
+   },
+   "novel_mean_per_token": {
+    "n": 198,
+    "right": 93,
+    "acc": 0.4697,
+    "ci95": [
+     0.4014,
+     0.5391
+    ]
+   },
+   "mean_margin_nats": 0.0543,
+   "by_origin": {
+    "best_of_n": {
+     "n": 7,
+     "right": 2,
+     "acc": 0.2857,
+     "ci95": [
+      0.0822,
+      0.6411
+     ]
+    },
+    "claude_best": {
+     "n": 40,
+     "right": 21,
+     "acc": 0.525,
+     "ci95": [
+      0.375,
+      0.6706
+     ]
+    },
+    "claude_edit": {
+     "n": 142,
+     "right": 63,
+     "acc": 0.4437,
+     "ci95": [
+      0.3645,
+      0.5258
+     ]
+    },
+    "feedback_dsat": {
+     "n": 17,
+     "right": 9,
+     "acc": 0.5294,
+     "ci95": [
+      0.3096,
+      0.7384
+     ]
+    },
+    "practice_pair": {
+     "n": 4,
+     "right": 3,
+     "acc": 0.75,
+     "ci95": [
+      0.3006,
+      0.9544
+     ]
+    }
+   },
+   "ckpt": null,
+   "step": 14250,
+   "tokens": 933888000
+  },
+  "s2": {
+   "mean_per_token": {
+    "n": 210,
+    "right": 115,
+    "acc": 0.5476,
+    "ci95": [
+     0.48,
+     0.6135
+    ]
+   },
+   "total": {
+    "n": 210,
+    "right": 112,
+    "acc": 0.5333,
+    "ci95": [
+     0.4659,
+     0.5996
+    ]
+   },
+   "novel_mean_per_token": {
+    "n": 198,
+    "right": 105,
+    "acc": 0.5303,
+    "ci95": [
+     0.4609,
+     0.5986
+    ]
+   },
+   "mean_margin_nats": 0.4674,
+   "by_origin": {
+    "best_of_n": {
+     "n": 7,
+     "right": 0,
+     "acc": 0.0,
+     "ci95": [
+      0.0,
+      0.3543
+     ]
+    },
+    "claude_best": {
+     "n": 40,
+     "right": 25,
+     "acc": 0.625,
+     "ci95": [
+      0.4703,
+      0.7578
+     ]
+    },
+    "claude_edit": {
+     "n": 142,
+     "right": 77,
+     "acc": 0.5423,
+     "ci95": [
+      0.4603,
+      0.622
+     ]
+    },
+    "feedback_dsat": {
+     "n": 17,
+     "right": 9,
+     "acc": 0.5294,
+     "ci95": [
+      0.3096,
+      0.7384
+     ]
+    },
+    "practice_pair": {
+     "n": 4,
+     "right": 4,
+     "acc": 1.0,
+     "ci95": [
+      0.5101,
+      1.0
+     ]
+    }
+   },
+   "ckpt": null,
+   "step": 1675,
+   "tokens": 27443200
+  },
+  "s3": {
+   "mean_per_token": {
+    "n": 210,
+    "right": 144,
+    "acc": 0.6857,
+    "ci95": [
+     0.6201,
+     0.7447
+    ]
+   },
+   "total": {
+    "n": 210,
+    "right": 139,
+    "acc": 0.6619,
+    "ci95": [
+     0.5955,
+     0.7225
+    ]
+   },
+   "novel_mean_per_token": {
+    "n": 198,
+    "right": 132,
+    "acc": 0.6667,
+    "ci95": [
+     0.5984,
+     0.7286
+    ]
+   },
+   "mean_margin_nats": 1.1403,
+   "by_origin": {
+    "best_of_n": {
+     "n": 7,
+     "right": 1,
+     "acc": 0.1429,
+     "ci95": [
+      0.0257,
+      0.5131
+     ]
+    },
+    "claude_best": {
+     "n": 40,
+     "right": 25,
+     "acc": 0.625,
+     "ci95": [
+      0.4703,
+      0.7578
+     ]
+    },
+    "claude_edit": {
+     "n": 142,
+     "right": 103,
+     "acc": 0.7254,
+     "ci95": [
+      0.6467,
+      0.7921
+     ]
+    },
+    "feedback_dsat": {
+     "n": 17,
+     "right": 11,
+     "acc": 0.6471,
+     "ci95": [
+      0.413,
+      0.8269
+     ]
+    },
+    "practice_pair": {
+     "n": 4,
+     "right": 4,
+     "acc": 1.0,
+     "ci95": [
+      0.5101,
+      1.0
+     ]
+    }
+   },
+   "ckpt": "/root/mv2-brain/runs/ps1-100m-v1/best.pt",
+   "step": 636,
+   "tokens": 0
+  }
+ },
+ "paired": {
+  "s2-vs-s1": {
+   "acc_diff": 0.081,
+   "only_s2_right": 52,
+   "only_s1_right": 35,
+   "sign_test_p": 0.085689
+  },
+  "s3-vs-s1": {
+   "acc_diff": 0.219,
+   "only_s3_right": 69,
+   "only_s1_right": 23,
+   "sign_test_p": 2e-06
+  },
+  "s3-vs-s2": {
+   "acc_diff": 0.1381,
+   "only_s3_right": 30,
+   "only_s2_right": 1,
+   "sign_test_p": 0.0
+  }
+ },
+ "seconds": 1255.9,
+ "created_utc": "2026-12-10T02:02:54Z"
+}

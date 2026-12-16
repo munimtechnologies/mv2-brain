@@ -1,0 +1,17 @@
+{
+ "status": "done",
+ "step": 17134,
+ "total_steps": 17134,
+ "tokens": 280723456,
+ "params": 97536768,
+ "best_val_loss": 2.4201,
+ "device": "cuda",
+ "dtype": "bfloat16",
+ "optimizer": "adamw",
+ "train_tokens_available": 93579701,
+ "session_hours": 2.842,
+ "val_loss_at_start": 5.1029,
+ "peak_gb": 3.37,
+ "blimp_fast": 0.644,
+ "supplement_fast": 0.676
+}

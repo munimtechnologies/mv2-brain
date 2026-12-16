@@ -3,6 +3,34 @@
 Newest first. Each run of MV2's own-brain work reads this before doing anything. Entries from
 2026-12-05 to 2026-12-12 are in `PROGRESS-to-2026-12-12.md`, unchanged.
 
+## 2026-12-15 (night): v0.1.19, J1, PS1, S1 and S2 fully graded; L1b graded on four of six; PS1 is the gate candidate
+
+- **The Blade was reached over the Dell's ssh route** (20:41Z): the chain is alive on 713e90e (131
+  tests pass), the Linux VM had 8.6 GB available, and the card was at 7.9 of 8 GB. Numbers-only
+  copies of 33 report files came back and are committed unchanged under `results/blade/2026-12-15/`.
+  Grades are in `RESULTS-2.md`.
+- **PS1 (preference stage) holds all five predictions:** his held-out choices ranked right 0.6857 of
+  the time (S2 0.5476, S1 0.4667; PS1 30 against S2 1 on the pairs only one gets right), his style
+  kept (held-out turn loss 2.3802), grammar not worse (BLiMP-fast 0.6479). By its frozen rule,
+  **PS1's `best.pt` is now the gate candidate `mv2-brain-v0-pref`**. Caveat in `RESULTS-2.md`: 26
+  of the 29 extra right answers are pairs where the chosen reply is a teacher's edit of his older
+  brain's reply, so part of the gain may be learning who wrote a reply.
+- **J1:** stage 2 alone did not put his judgment in the weights (P1, P2, P4 fail; sign test p =
+  0.086); P3 holds on the novel subset. That is what sent the brain through PS1.
+- **S1's P4 fails for good** (2.6440 at 1,000M tokens, 2.6477 at 1,300M). **S2's P4 fails** (last
+  2.9225, best 2.4201 at step 1,675 of 17,134): only 0.73M of S2's 93.6M training tokens are his
+  replies, so it over-fit within a third of a pass and about 90% of its card time was wasted.
+  Stage-2 runs will be planned in supervised tokens from now on.
+- **L1b:** B2 fails (D 0.0529, below L1's 0.0878), B3 fails (HasAns F1 0.1608 < 0.1664), B4 and
+  B5 hold (replay: BLiMP-fast 0.7425). B1 and B6 wait for the paired passes (arm T's second try was
+  running). Neither arm can qualify for the gate (D far below 0.20). As at 17M, twins mostly raised
+  "I don't know" everywhere. All four L1b report files were written before the prediction text
+  went public (v0.1.18, 18:21Z) and after the arms were public (v0.1.17); no one read them before
+  20:41Z. `RESULTS-2.md` says this beside the grades.
+
+Next: collect L1b's paired passes (B1, B6, AUROCs) and S2r; read the gate's code on the Dell (copies
+requested) and pre-register the first gate run of `mv2-brain-v0-pref`.
+
 ## 2026-12-15 (evening): v0.1.18, the L1b and S2r pre-registrations go public late; the Blade is out of reach
 
 - **The pre-registrations missed their commit.** The 00:30Z run's results-and-pre-registrations

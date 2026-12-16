@@ -1,0 +1,26 @@
+{
+ "splits": {
+  "train": {
+   "conversations": 152806,
+   "tokens": 21387498,
+   "trained_tokens": 4030368
+  },
+  "val": {
+   "conversations": 3154,
+   "tokens": 440731,
+   "trained_tokens": 82189
+  }
+ },
+ "shapes_used": {
+  "messages": 155960
+ },
+ "skipped": {
+  "duplicate": 24
+ },
+ "roles": {
+  "user": 155960,
+  "lookup": 155960,
+  "result": 155960,
+  "mv2": 155960
+ }
+}

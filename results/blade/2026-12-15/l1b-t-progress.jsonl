@@ -1,0 +1,16 @@
+{"t": "2026-12-15T01:04:50Z", "step": 0, "tokens": 0, "val_loss": 4.4118, "at_start": true}
+{"t": "2026-12-15T01:07:08Z", "step": 100, "tokens": 1638400, "val_loss": 0.32}
+{"t": "2026-12-15T01:09:36Z", "step": 200, "tokens": 3276800, "val_loss": 0.293}
+{"t": "2026-12-15T01:12:32Z", "step": 300, "tokens": 4915200, "val_loss": 0.2783}
+{"t": "2026-12-15T01:14:50Z", "step": 400, "tokens": 6553600, "val_loss": 0.2869}
+{"t": "2026-12-15T01:17:30Z", "step": 500, "tokens": 8192000, "val_loss": 0.2806}
+{"t": "2026-12-15T01:20:11Z", "step": 600, "tokens": 9830400, "val_loss": 0.2779}
+{"t": "2026-12-15T01:23:15Z", "step": 700, "tokens": 11468800, "val_loss": 0.2698}
+{"t": "2026-12-15T01:26:11Z", "step": 800, "tokens": 13107200, "val_loss": 0.2682}
+{"t": "2026-12-15T01:28:54Z", "step": 900, "tokens": 14745600, "val_loss": 0.2662}
+{"t": "2026-12-15T01:32:33Z", "step": 1000, "tokens": 16384000, "val_loss": 0.2656}
+{"t": "2026-12-15T01:35:22Z", "step": 1100, "tokens": 18022400, "val_loss": 0.2633}
+{"t": "2026-12-15T01:38:22Z", "step": 1200, "tokens": 19660800, "val_loss": 0.2654}
+{"t": "2026-12-15T01:40:45Z", "step": 1300, "tokens": 21299200, "val_loss": 0.2633}
+{"t": "2026-12-15T01:41:28Z", "step": 1305, "tokens": 21381120, "val_loss": 0.2645}
+{"t": "2026-12-15T01:42:37Z", "summary": {"status": "done", "step": 1305, "total_steps": 1305, "tokens": 21381120, "params": 97536768, "best_val_loss": 0.2633, "device": "cuda", "dtype": "bfloat16", "optimizer": "adamw", "train_tokens_available": 21387498, "session_hours": 0.614, "val_loss_at_start": 4.4118, "peak_gb": 3.36, "blimp_fast": 0.7137, "supplement_fast": 0.66}}

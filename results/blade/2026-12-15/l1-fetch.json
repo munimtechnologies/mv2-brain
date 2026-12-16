@@ -1,0 +1,12 @@
+{
+ "train-v2.0.json": {
+  "bytes": 42123633,
+  "sha256": null,
+  "url": null
+ },
+ "dev-v2.0.json": {
+  "bytes": 4370528,
+  "sha256": null,
+  "url": null
+ }
+}

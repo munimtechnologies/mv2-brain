@@ -1,0 +1,9 @@
+{"t": "2026-12-10T00:45:00Z", "step": 0, "sel_acc": 0.6887, "sel_margin": 0.929, "sel_pairs": 212, "sft_val_loss": 2.4201}
+{"t": "2026-12-10T00:52:48Z", "step": 100, "sel_acc": 0.7311, "sel_margin": 1.2965, "sel_pairs": 212, "sft_val_loss": 2.3784}
+{"t": "2026-12-10T01:00:54Z", "step": 200, "sel_acc": 0.7689, "sel_margin": 1.4167, "sel_pairs": 212, "sft_val_loss": 2.3587}
+{"t": "2026-12-10T01:08:34Z", "step": 300, "sel_acc": 0.783, "sel_margin": 1.4659, "sel_pairs": 212, "sft_val_loss": 2.3598}
+{"t": "2026-12-10T01:16:30Z", "step": 400, "sel_acc": 0.7877, "sel_margin": 1.5475, "sel_pairs": 212, "sft_val_loss": 2.3916}
+{"t": "2026-12-10T01:24:34Z", "step": 500, "sel_acc": 0.7925, "sel_margin": 1.5649, "sel_pairs": 212, "sft_val_loss": 2.3764}
+{"t": "2026-12-10T01:32:36Z", "step": 600, "sel_acc": 0.7877, "sel_margin": 1.5838, "sel_pairs": 212, "sft_val_loss": 2.381}
+{"t": "2026-12-10T01:35:45Z", "step": 636, "sel_acc": 0.7925, "sel_margin": 1.5916, "sel_pairs": 212, "sft_val_loss": 2.3802}
+{"t": "2026-12-10T01:36:38Z", "summary": {"status": "done", "step": 636, "total_steps": 636, "pairs_seen": 20352, "params": 97536768, "train_pairs": 10189, "sel_pairs": 212, "lam": 1.0, "device": "cuda", "dtype": "bfloat16", "session_hours": 0.852, "sel_acc_at_start": 0.6887, "best_sel_acc": 0.7925, "sft_val_loss_at_start": 2.4201, "peak_gb": 3.39, "blimp_fast": 0.6479, "supplement_fast": 0.684}}

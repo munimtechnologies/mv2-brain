@@ -1,0 +1,72 @@
+{
+ "version": "squad-lookup-v1",
+ "source": null,
+ "kind": null,
+ "max_result_chars": 600,
+ "top_k": 3,
+ "not_found_pct": 10,
+ "not_found_rule": null,
+ "splits": {
+  "train": {
+   "records": 129553,
+   "kinds": {
+    "answer": 77365,
+    "not-found": 8690,
+    "unanswerable": 43498
+   },
+   "skipped": {
+    "answer-cut": 766
+   },
+   "articles": 442,
+   "result_chars": {
+    "n": 129553,
+    "p10": 228,
+    "p50": 422,
+    "p90": 554,
+    "max": 600
+   },
+   "answer_chars": {
+    "n": 77365,
+    "p10": 4,
+    "p50": 14,
+    "p90": 42,
+    "max": 239
+   },
+   "source": "train-v2.0.json",
+   "source_sha256": null,
+   "jsonl_sha256": null
+  },
+  "dev": {
+   "records": 11826,
+   "kinds": {
+    "not-found": 573,
+    "answer": 5308,
+    "unanswerable": 5945
+   },
+   "skipped": {
+    "answer-cut": 47
+   },
+   "articles": 35,
+   "result_chars": {
+    "n": 11826,
+    "p10": 272,
+    "p50": 438,
+    "p90": 561,
+    "max": 600
+   },
+   "answer_chars": {
+    "n": 5308,
+    "p10": 4,
+    "p50": 14,
+    "p90": 44,
+    "max": 160
+   },
+   "source": "dev-v2.0.json",
+   "source_sha256": null,
+   "jsonl_sha256": null,
+   "articles_also_in_train": 0
+  }
+ },
+ "seconds": 12.8,
+ "created_utc": "2026-12-09T05:59:38Z"
+}

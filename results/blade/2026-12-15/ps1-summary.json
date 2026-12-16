@@ -1,0 +1,19 @@
+{
+ "status": "done",
+ "step": 636,
+ "total_steps": 636,
+ "pairs_seen": 20352,
+ "params": 97536768,
+ "train_pairs": 10189,
+ "sel_pairs": 212,
+ "lam": 1.0,
+ "device": "cuda",
+ "dtype": "bfloat16",
+ "session_hours": 0.852,
+ "sel_acc_at_start": 0.6887,
+ "best_sel_acc": 0.7925,
+ "sft_val_loss_at_start": 2.4201,
+ "peak_gb": 3.39,
+ "blimp_fast": 0.6479,
+ "supplement_fast": 0.684
+}

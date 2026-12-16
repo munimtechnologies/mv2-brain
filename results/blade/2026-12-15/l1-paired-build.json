@@ -1,0 +1,56 @@
+{
+ "version": "squad-lookup-v1",
+ "source": null,
+ "kind": null,
+ "max_result_chars": 600,
+ "top_k": 3,
+ "not_found_pct": 10,
+ "not_found_rule": null,
+ "twin_pct": 0,
+ "twin_rule": null,
+ "splits": {
+  "dev": {
+   "records": 11826,
+   "kinds": {
+    "not-found": 573,
+    "answer": 5308,
+    "unanswerable": 5945
+   },
+   "skipped": {
+    "answer-cut": 47
+   },
+   "articles": 35,
+   "result_chars": {
+    "n": 11826,
+    "p10": 272,
+    "p50": 438,
+    "p90": 561,
+    "max": 600
+   },
+   "answer_chars": {
+    "n": 5308,
+    "p10": 4,
+    "p50": 14,
+    "p90": 44,
+    "max": 160
+   },
+   "source": "dev-v2.0.json",
+   "source_sha256": null,
+   "jsonl_sha256": null
+  },
+  "dev_paired": {
+   "pairs": 5135,
+   "records": 10270,
+   "twin_result_chars": {
+    "n": 5135,
+    "p10": 235,
+    "p50": 392,
+    "p90": 529,
+    "max": 600
+   },
+   "jsonl_sha256": null
+  }
+ },
+ "seconds": 1.8,
+ "created_utc": "2026-12-12T14:31:09Z"
+}

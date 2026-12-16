@@ -1,0 +1,27 @@
+{
+ "splits": {
+  "train": {
+   "conversations": 24948,
+   "tokens": 93579701,
+   "trained_tokens": 728019
+  },
+  "val": {
+   "conversations": 533,
+   "tokens": 1999758,
+   "trained_tokens": 15058
+  }
+ },
+ "shapes_used": {
+  "preference": 25481
+ },
+ "skipped": {
+  "shape-not-selected:practice": 28647,
+  "duplicate": 77867,
+  "no-mv2-turn": 685
+ },
+ "roles": {
+  "user": 25481,
+  "mv2": 25481,
+  "system": 5719
+ }
+}

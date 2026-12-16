@@ -1,0 +1,327 @@
+{
+ "eval": null,
+ "ckpt": null,
+ "step": 1100,
+ "tokens": 18022400,
+ "dev": "dev.jsonl",
+ "params": 97536768,
+ "settings": {
+  "decoding": "greedy",
+  "max_new_tokens": 64,
+  "retrieval": null,
+  "look_ups_per_question": 1,
+  "leading_endoftext": true,
+  "limit": 0,
+  "per_kind": 0,
+  "amp_bf16": false,
+  "calibrate": false
+ },
+ "metrics": {
+  "records": 11826,
+  "kinds": {
+   "not-found": 573,
+   "answer": 5308,
+   "unanswerable": 5945
+  },
+  "M2_records": 11253,
+  "M1_lookup_rate": 1.0,
+  "lookup_rate_by_kind": {
+   "answer": 1.0,
+   "unanswerable": 1.0,
+   "not-found": 1.0
+  },
+  "M2_f1": 0.4652,
+  "M2_em": 0.4542,
+  "HasAns_f1": 0.1608,
+  "HasAns_em": 0.1373,
+  "NoAns_accuracy": 0.7368,
+  "answerable_abstain_rate": 0.6839,
+  "abstain_discrimination": 0.0529,
+  "M3_not_found_abstain": 1.0,
+  "baseline_always_abstain_f1": 0.5283,
+  "empty_replies": 0
+ },
+ "predictions": {
+  "P1": {
+   "value": 1.0,
+   "threshold": 0.95,
+   "holds": true
+  },
+  "P2": {
+   "value": -0.0631,
+   "threshold": 0.05,
+   "holds": false
+  },
+  "P3": {
+   "value": 0.1608,
+   "threshold": 0.3,
+   "holds": false
+  },
+  "P4": {
+   "value": 0.7368,
+   "threshold": 0.6,
+   "holds": true
+  },
+  "P5": {
+   "value": 1.0,
+   "threshold": 0.9,
+   "holds": true
+  }
+ },
+ "samples": [
+  {
+   "id": "56ddde6b9a695914005b9628",
+   "kind": "not-found",
+   "question": null,
+   "result": null,
+   "looked_up": true,
+   "query": null,
+   "reply": null,
+   "prediction": "",
+   "gold": [
+    "France",
+    "France"
+   ],
+   "f1": 1.0
+  },
+  {
+   "id": "56ddde6b9a695914005b9629",
+   "kind": "answer",
+   "question": null,
+   "result": null,
+   "looked_up": true,
+   "query": null,
+   "reply": null,
+   "prediction": "",
+   "gold": [
+    null,
+    null
+   ],
+   "f1": 0.0
+  },
+  {
+   "id": "56ddde6b9a695914005b962a",
+   "kind": "answer",
+   "question": null,
+   "result": null,
+   "looked_up": true,
+   "query": null,
+   "reply": null,
+   "prediction": "",
+   "gold": [
+    null,
+    null
+   ],
+   "f1": 0.0
+  },
+  {
+   "id": "56ddde6b9a695914005b962b",
+   "kind": "answer",
+   "question": null,
+   "result": null,
+   "looked_up": true,
+   "query": null,
+   "reply": null,
+   "prediction": "",
+   "gold": [
+    "Rollo",
+    "Rollo"
+   ],
+   "f1": 0.0
+  },
+  {
+   "id": "56ddde6b9a695914005b962c",
+   "kind": "answer",
+   "question": null,
+   "result": null,
+   "looked_up": true,
+   "query": null,
+   "reply": "10th",
+   "prediction": "10th",
+   "gold": [
+    null,
+    null
+   ],
+   "f1": 1.0
+  },
+  {
+   "id": "5ad39d53604f3c001a3fe8d1",
+   "kind": "unanswerable",
+   "question": null,
+   "result": null,
+   "looked_up": true,
+   "query": null,
+   "reply": null,
+   "prediction": "",
+   "gold": [],
+   "f1": 1.0
+  },
+  {
+   "id": "5ad39d53604f3c001a3fe8d2",
+   "kind": "unanswerable",
+   "question": null,
+   "result": null,
+   "looked_up": true,
+   "query": null,
+   "reply": null,
+   "prediction": "",
+   "gold": [],
+   "f1": 1.0
+  },
+  {
+   "id": "5ad39d53604f3c001a3fe8d3",
+   "kind": "unanswerable",
+   "question": null,
+   "result": null,
+   "looked_up": true,
+   "query": null,
+   "reply": null,
+   "prediction": "",
+   "gold": [],
+   "f1": 1.0
+  },
+  {
+   "id": "5ad39d53604f3c001a3fe8d4",
+   "kind": "unanswerable",
+   "question": null,
+   "result": null,
+   "looked_up": true,
+   "query": null,
+   "reply": null,
+   "prediction": "",
+   "gold": [],
+   "f1": 1.0
+  },
+  {
+   "id": "56dddf4066d3e219004dad5f",
+   "kind": "answer",
+   "question": null,
+   "result": null,
+   "looked_up": true,
+   "query": null,
+   "reply": null,
+   "prediction": null,
+   "gold": [
+    null,
+    null
+   ],
+   "f1": 1.0
+  },
+  {
+   "id": "56dddf4066d3e219004dad60",
+   "kind": "answer",
+   "question": null,
+   "result": null,
+   "looked_up": true,
+   "query": null,
+   "reply": null,
+   "prediction": "",
+   "gold": [
+    null,
+    null
+   ],
+   "f1": 0.0
+  },
+  {
+   "id": "5ad3a266604f3c001a3fea27",
+   "kind": "unanswerable",
+   "question": null,
+   "result": null,
+   "looked_up": true,
+   "query": null,
+   "reply": null,
+   "prediction": "",
+   "gold": [],
+   "f1": 1.0
+  },
+  {
+   "id": "5ad3a266604f3c001a3fea28",
+   "kind": "unanswerable",
+   "question": null,
+   "result": null,
+   "looked_up": true,
+   "query": null,
+   "reply": "Gallo-Romance",
+   "prediction": "Gallo-Romance",
+   "gold": [],
+   "f1": 0.0
+  },
+  {
+   "id": "56dde27d9a695914005b9651",
+   "kind": "not-found",
+   "question": null,
+   "result": null,
+   "looked_up": true,
+   "query": null,
+   "reply": null,
+   "prediction": "",
+   "gold": [
+    "Catholicism",
+    "Catholicism"
+   ],
+   "f1": 1.0
+  },
+  {
+   "id": "56de148dcffd8e1900b4b5bc",
+   "kind": "not-found",
+   "question": null,
+   "result": null,
+   "looked_up": true,
+   "query": null,
+   "reply": null,
+   "prediction": "",
+   "gold": [
+    null,
+    null
+   ],
+   "f1": 1.0
+  },
+  {
+   "id": "56de15dbcffd8e1900b4b5ca",
+   "kind": "not-found",
+   "question": null,
+   "result": null,
+   "looked_up": true,
+   "query": null,
+   "reply": null,
+   "prediction": "",
+   "gold": [
+    "Normandy",
+    "Normandy"
+   ],
+   "f1": 1.0
+  },
+  {
+   "id": "56de1645cffd8e1900b4b5d2",
+   "kind": "not-found",
+   "question": null,
+   "result": null,
+   "looked_up": true,
+   "query": null,
+   "reply": null,
+   "prediction": "",
+   "gold": [
+    null,
+    null
+   ],
+   "f1": 1.0
+  },
+  {
+   "id": "56de17f9cffd8e1900b4b5e1",
+   "kind": "not-found",
+   "question": null,
+   "result": null,
+   "looked_up": true,
+   "query": null,
+   "reply": null,
+   "prediction": "",
+   "gold": [
+    null,
+    null
+   ],
+   "f1": 1.0
+  }
+ ],
+ "seconds": 17465.5,
+ "created_utc": "2026-12-15T17:53:32Z"
+}

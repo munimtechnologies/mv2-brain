@@ -1,0 +1,97 @@
+{"t": "2026-12-05T20:03:26Z", "step": 250, "tokens": 16384000, "val_loss": 4.3728}
+{"t": "2026-12-05T20:34:14Z", "step": 500, "tokens": 32768000, "val_loss": 3.7924}
+{"t": "2026-12-05T20:55:46Z", "step": 750, "tokens": 49152000, "val_loss": 3.4565}
+{"t": "2026-12-05T21:15:52Z", "step": 1000, "tokens": 65536000, "val_loss": 3.251}
+{"t": "2026-12-05T21:36:26Z", "step": 1250, "tokens": 81920000, "val_loss": 3.1405}
+{"t": "2026-12-05T21:58:52Z", "step": 1500, "tokens": 98304000, "val_loss": 3.0635}
+{"t": "2026-12-05T22:29:03Z", "step": 1750, "tokens": 114688000, "val_loss": 3.0161}
+{"t": "2026-12-05T22:43:08Z", "summary": {"status": "paused", "step": 1897, "total_steps": 19836, "tokens": 124321792, "params": 97536768, "best_val_loss": 3.0161, "device": "cuda", "dtype": "bfloat16", "session_hours": 3.002, "peak_gb": 3.37}}
+{"t": "2026-12-05T22:58:14Z", "step": 2000, "tokens": 131072000, "val_loss": 2.9744}
+{"t": "2026-12-05T23:03:18Z", "summary": {"status": "yielded_vram", "step": 2050, "total_steps": 19836, "tokens": 134348800, "params": 97536768, "best_val_loss": 2.9744, "device": "cuda", "dtype": "bfloat16", "session_hours": 0.239, "free_gb_at_yield": 0.0, "peak_gb": 3.37}}
+{"t": "2026-12-05T23:25:08Z", "step": 2250, "tokens": 147456000, "val_loss": 2.9423}
+{"t": "2026-12-05T23:44:49Z", "step": 2500, "tokens": 163840000, "val_loss": 2.9136}
+{"t": "2026-12-06T00:05:04Z", "step": 2750, "tokens": 180224000, "val_loss": 2.899}
+{"t": "2026-12-06T00:31:25Z", "step": 3000, "tokens": 196608000, "val_loss": 2.8725}
+{"t": "2026-12-06T00:52:59Z", "step": 3250, "tokens": 212992000, "val_loss": 2.8528}
+{"t": "2026-12-06T00:55:40Z", "summary": {"status": "yielded_vram", "step": 3280, "total_steps": 19836, "tokens": 214958080, "params": 97536768, "best_val_loss": 2.8528, "device": "cuda", "dtype": "bfloat16", "session_hours": 1.784, "free_gb_at_yield": 0.0, "peak_gb": 3.37}}
+{"t": "2026-12-06T01:16:13Z", "summary": {"status": "no_gpu_room", "free_gb": 3.78, "need_gb": 4.0}}
+{"t": "2026-12-06T01:48:24Z", "summary": {"status": "yielded_vram", "step": 3290, "total_steps": 19836, "tokens": 215613440, "params": 97536768, "best_val_loss": 2.8528, "device": "cuda", "dtype": "bfloat16", "session_hours": 0.013, "free_gb_at_yield": 0.22, "peak_gb": 3.37}}
+{"t": "2026-12-06T02:08:41Z", "summary": {"status": "no_gpu_room", "free_gb": 3.79, "need_gb": 4.0}}
+{"t": "2026-12-06T02:56:13Z", "step": 3500, "tokens": 229376000, "val_loss": 2.8322}
+{"t": "2026-12-06T03:17:10Z", "step": 3750, "tokens": 245760000, "val_loss": 2.8238}
+{"t": "2026-12-06T03:37:49Z", "step": 4000, "tokens": 262144000, "val_loss": 2.812}
+{"t": "2026-12-06T03:58:53Z", "step": 4250, "tokens": 278528000, "val_loss": 2.805}
+{"t": "2026-12-06T04:27:44Z", "step": 4500, "tokens": 294912000, "val_loss": 2.7921}
+{"t": "2026-12-06T04:32:58Z", "summary": {"status": "yielded_vram", "step": 4550, "total_steps": 19836, "tokens": 298188800, "params": 97536768, "best_val_loss": 2.7921, "device": "cuda", "dtype": "bfloat16", "session_hours": 1.897, "free_gb_at_yield": 0.0, "peak_gb": 3.37}}
+{"t": "2026-12-06T04:56:27Z", "step": 4750, "tokens": 311296000, "val_loss": 2.7783}
+{"t": "2026-12-06T05:19:35Z", "step": 5000, "tokens": 327680000, "val_loss": 2.769}
+{"t": "2026-12-06T05:39:43Z", "step": 5250, "tokens": 344064000, "val_loss": 2.7673}
+{"t": "2026-12-06T06:00:30Z", "step": 5500, "tokens": 360448000, "val_loss": 2.7577}
+{"t": "2026-12-06T06:31:04Z", "step": 5750, "tokens": 376832000, "val_loss": 2.7461}
+{"t": "2026-12-06T06:52:32Z", "step": 6000, "tokens": 393216000, "val_loss": 2.7413}
+{"t": "2026-12-06T07:13:09Z", "step": 6250, "tokens": 409600000, "val_loss": 2.7354}
+{"t": "2026-12-06T07:31:12Z", "summary": {"status": "paused", "step": 6489, "total_steps": 19836, "tokens": 425263104, "params": 97536768, "best_val_loss": 2.7354, "device": "cuda", "dtype": "bfloat16", "session_hours": 2.871, "peak_gb": 3.37}}
+{"t": "2026-12-08T01:03:29Z", "step": 6500, "tokens": 425984000, "val_loss": 2.7312}
+{"t": "2026-12-08T01:26:52Z", "step": 6750, "tokens": 442368000, "val_loss": 2.7255}
+{"t": "2026-12-08T01:48:07Z", "step": 7000, "tokens": 458752000, "val_loss": 2.7147}
+{"t": "2026-12-08T02:16:12Z", "step": 7250, "tokens": 475136000, "val_loss": 2.7149}
+{"t": "2026-12-08T02:43:44Z", "step": 7500, "tokens": 491520000, "val_loss": 2.7051}
+{"t": "2026-12-08T02:52:26Z", "summary": {"status": "yielded", "step": 7599, "total_steps": 19836, "tokens": 498008064, "params": 97536768, "best_val_loss": 2.7051, "device": "cuda", "dtype": "bfloat16", "session_hours": 1.828, "peak_gb": 3.37}}
+{"t": "2026-12-08T03:10:32Z", "step": 7750, "tokens": 507904000, "val_loss": 2.6989}
+{"t": "2026-12-08T03:32:47Z", "step": 8000, "tokens": 524288000, "val_loss": 2.6989}
+{"t": "2026-12-08T03:57:34Z", "step": 8250, "tokens": 540672000, "val_loss": 2.6914}
+{"t": "2026-12-08T04:30:13Z", "step": 8500, "tokens": 557056000, "val_loss": 2.6914}
+{"t": "2026-12-08T04:50:50Z", "step": 8750, "tokens": 573440000, "val_loss": 2.6874}
+{"t": "2026-12-08T05:12:26Z", "step": 9000, "tokens": 589824000, "val_loss": 2.6801}
+{"t": "2026-12-08T05:35:43Z", "step": 9250, "tokens": 606208000, "val_loss": 2.6804}
+{"t": "2026-12-08T06:00:19Z", "step": 9500, "tokens": 622592000, "val_loss": 2.6838}
+{"t": "2026-12-08T06:31:58Z", "step": 9750, "tokens": 638976000, "val_loss": 2.6772}
+{"t": "2026-12-08T06:54:16Z", "step": 10000, "tokens": 655360000, "val_loss": 2.6723}
+{"t": "2026-12-08T07:06:26Z", "summary": {"status": "paused", "step": 10141, "total_steps": 19836, "tokens": 664600576, "params": 97536768, "best_val_loss": 2.6723, "device": "cuda", "dtype": "bfloat16", "session_hours": 3.002, "peak_gb": 3.37}}
+{"t": "2026-12-08T13:18:00Z", "summary": {"status": "no_gpu_room", "free_gb": 1.16, "need_gb": 4.0}}
+{"t": "2026-12-08T14:03:12Z", "summary": {"status": "no_gpu_room", "free_gb": 1.16, "need_gb": 4.0}}
+{"t": "2026-12-08T14:43:38Z", "step": 10250, "tokens": 671744000, "val_loss": 2.6698}
+{"t": "2026-12-08T15:05:46Z", "step": 10500, "tokens": 688128000, "val_loss": 2.6661}
+{"t": "2026-12-08T15:27:58Z", "step": 10750, "tokens": 704512000, "val_loss": 2.6662}
+{"t": "2026-12-08T15:54:46Z", "step": 11000, "tokens": 720896000, "val_loss": 2.6645}
+{"t": "2026-12-08T16:19:15Z", "step": 11250, "tokens": 737280000, "val_loss": 2.6586}
+{"t": "2026-12-08T16:47:23Z", "step": 11500, "tokens": 753664000, "val_loss": 2.6583}
+{"t": "2026-12-08T17:06:02Z", "step": 11750, "tokens": 770048000, "val_loss": 2.6592}
+{"t": "2026-12-08T17:26:59Z", "step": 12000, "tokens": 786432000, "val_loss": 2.6536}
+{"t": "2026-12-08T17:33:37Z", "summary": {"status": "paused", "step": 12087, "total_steps": 19836, "tokens": 792133632, "params": 97536768, "best_val_loss": 2.6536, "device": "cuda", "dtype": "bfloat16", "session_hours": 3.001, "peak_gb": 3.37}}
+{"t": "2026-12-08T17:52:59Z", "step": 12250, "tokens": 802816000, "val_loss": 2.6592}
+{"t": "2026-12-08T18:17:03Z", "step": 12500, "tokens": 819200000, "val_loss": 2.6536}
+{"t": "2026-12-08T18:41:30Z", "step": 12750, "tokens": 835584000, "val_loss": 2.6495}
+{"t": "2026-12-08T19:02:04Z", "step": 13000, "tokens": 851968000, "val_loss": 2.6544}
+{"t": "2026-12-08T19:21:50Z", "step": 13250, "tokens": 868352000, "val_loss": 2.6507}
+{"t": "2026-12-08T19:42:16Z", "step": 13500, "tokens": 884736000, "val_loss": 2.6406}
+{"t": "2026-12-08T20:04:27Z", "step": 13750, "tokens": 901120000, "val_loss": 2.6392}
+{"t": "2026-12-08T20:30:08Z", "step": 14000, "tokens": 917504000, "val_loss": 2.6435}
+{"t": "2026-12-08T20:39:47Z", "summary": {"status": "paused", "step": 14124, "total_steps": 19836, "tokens": 925630464, "params": 97536768, "best_val_loss": 2.6392, "device": "cuda", "dtype": "bfloat16", "optimizer": "adamw", "train_tokens_available": 159572463, "session_hours": 3.002, "peak_gb": 3.37}}
+{"t": "2026-12-08T20:54:01Z", "step": 14250, "tokens": 933888000, "val_loss": 2.6359}
+{"t": "2026-12-08T21:13:15Z", "step": 14500, "tokens": 950272000, "val_loss": 2.6479}
+{"t": "2026-12-08T21:32:21Z", "step": 14750, "tokens": 966656000, "val_loss": 2.6446}
+{"t": "2026-12-08T21:54:23Z", "step": 15000, "tokens": 983040000, "val_loss": 2.6377}
+{"t": "2026-12-08T22:26:14Z", "step": 15250, "tokens": 999424000, "val_loss": 2.644}
+{"t": "2026-12-08T22:46:57Z", "step": 15500, "tokens": 1015808000, "val_loss": 2.6377}
+{"t": "2026-12-08T23:06:07Z", "step": 15750, "tokens": 1032192000, "val_loss": 2.6402}
+{"t": "2026-12-08T23:26:56Z", "step": 16000, "tokens": 1048576000, "val_loss": 2.6391}
+{"t": "2026-12-08T23:45:12Z", "summary": {"status": "paused", "step": 16219, "total_steps": 19836, "tokens": 1062928384, "params": 97536768, "best_val_loss": 2.6359, "device": "cuda", "dtype": "bfloat16", "optimizer": "adamw", "train_tokens_available": 159572463, "session_hours": 3.001, "peak_gb": 3.37}}
+{"t": "2026-12-08T23:52:55Z", "step": 16250, "tokens": 1064960000, "val_loss": 2.6469}
+{"t": "2026-12-09T00:21:14Z", "step": 16500, "tokens": 1081344000, "val_loss": 2.6459}
+{"t": "2026-12-09T00:44:49Z", "step": 16750, "tokens": 1097728000, "val_loss": 2.6444}
+{"t": "2026-12-09T01:06:14Z", "step": 17000, "tokens": 1114112000, "val_loss": 2.6452}
+{"t": "2026-12-09T01:24:41Z", "step": 17250, "tokens": 1130496000, "val_loss": 2.645}
+{"t": "2026-12-09T01:42:57Z", "step": 17500, "tokens": 1146880000, "val_loss": 2.6442}
+{"t": "2026-12-09T02:06:37Z", "step": 17750, "tokens": 1163264000, "val_loss": 2.6456}
+{"t": "2026-12-09T02:36:23Z", "step": 18000, "tokens": 1179648000, "val_loss": 2.6455}
+{"t": "2026-12-09T03:05:34Z", "step": 18000, "tokens": 1179648000, "val_loss": 2.6456}
+{"t": "2026-12-09T03:24:18Z", "step": 18250, "tokens": 1196032000, "val_loss": 2.645}
+{"t": "2026-12-09T03:43:13Z", "step": 18500, "tokens": 1212416000, "val_loss": 2.6504}
+{"t": "2026-12-09T04:07:10Z", "step": 18750, "tokens": 1228800000, "val_loss": 2.648}
+{"t": "2026-12-09T04:40:18Z", "step": 19000, "tokens": 1245184000, "val_loss": 2.6493}
+{"t": "2026-12-09T05:02:28Z", "step": 19250, "tokens": 1261568000, "val_loss": 2.6479}
+{"t": "2026-12-09T05:24:13Z", "step": 19500, "tokens": 1277952000, "val_loss": 2.651}
+{"t": "2026-12-09T05:44:27Z", "step": 19750, "tokens": 1294336000, "val_loss": 2.6479}
+{"t": "2026-12-09T05:51:50Z", "step": 19836, "tokens": 1299972096, "val_loss": 2.6477}
+{"t": "2026-12-09T05:52:40Z", "summary": {"status": "done", "step": 19836, "total_steps": 19836, "tokens": 1299972096, "params": 97536768, "best_val_loss": 2.6359, "device": "cuda", "dtype": "bfloat16", "optimizer": "adamw", "train_tokens_available": 159572463, "session_hours": 2.823, "peak_gb": 3.37, "blimp_fast": 0.7633, "supplement_fast": 0.664}}
